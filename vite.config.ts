@@ -3,11 +3,16 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
+  server: {
+    // `npm run dev:server` in another terminal → the app talks to the real server
+    proxy: { '/api': 'http://127.0.0.1:8787', '/mcp': 'http://127.0.0.1:8787' },
+  },
   plugins: [
     react(),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg'],
+      workbox: { navigateFallbackDenylist: [/^\/api\//, /^\/mcp/] },
       manifest: {
         name: 'ADHDial',
         short_name: 'ADHDial',

@@ -1,11 +1,55 @@
 import { useEffect, useRef, useState } from 'react'
-import { CalendarPlus, Moon, Play, Plus, Sparkles, Trash2, X } from 'lucide-react'
+import { CalendarClock, CalendarPlus, Moon, Play, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import { useStore, type Status } from '../store'
 import { go, useUI } from '../lib/nav'
 import { useFocus } from '../lib/focus'
 import { clockIn, dayKey, fmtMinutes } from '../lib/util'
 import { EnergyPicker } from './bits'
 import { Checkbox } from './TaskRow'
+import { blockTime, calendarReady } from '../lib/calendar'
+
+/** Timeboxing: put the task on the real calendar so it competes fairly with meetings. */
+function BlockTime({ title, minutes, onDone }: { title: string; minutes: number; onDone: () => void }) {
+  const next = new Date(Math.ceil(Date.now() / 300_000) * 300_000 + 300_000)
+  const [time, setTime] = useState(`${String(next.getHours()).padStart(2, '0')}:${String(next.getMinutes()).padStart(2, '0')}`)
+  const [mins, setMins] = useState(minutes)
+  const [state, setState] = useState<'idle' | 'busy' | 'done' | string>('idle')
+  return (
+    <section className="field card">
+      <label>Block time on your calendar</label>
+      <div className="row gap wrap">
+        <input type="time" value={time} onChange={(e) => setTime(e.target.value)} style={{ width: 'auto' }} aria-label="Start time" />
+        <select value={mins} onChange={(e) => setMins(+e.target.value)} style={{ width: 'auto' }} aria-label="Length">
+          {[15, 25, 30, 45, 60, 90, 120].map((m) => (
+            <option key={m} value={m}>
+              {fmtMinutes(m)}
+            </option>
+          ))}
+        </select>
+        <button
+          className="btn btn-primary"
+          disabled={state === 'busy' || state === 'done'}
+          onClick={async () => {
+            const [h, m] = time.split(':').map(Number)
+            const start = new Date()
+            start.setHours(h, m, 0, 0)
+            setState('busy')
+            try {
+              await blockTime(title, start, mins)
+              setState('done')
+              onDone()
+            } catch (e) {
+              setState((e as Error).message)
+            }
+          }}
+        >
+          {state === 'done' ? 'Blocked ✓' : state === 'busy' ? 'Adding…' : 'Add to calendar'}
+        </button>
+      </div>
+      {state !== 'idle' && state !== 'busy' && state !== 'done' && <p className="hint coral">Couldn’t add it: {state}</p>}
+    </section>
+  )
+}
 
 const ESTIMATES = [5, 15, 30, 60, 120]
 
@@ -20,6 +64,7 @@ export function TaskDrawer() {
   const { updateTask, deleteTask, addStep, toggleStep, removeStep, planForToday, unplan } = useStore()
   const setFocusTask = useFocus((s) => s.setTask)
   const [step, setStep] = useState('')
+  const [blocking, setBlocking] = useState(false)
   const titleRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
@@ -71,7 +116,20 @@ export function TaskDrawer() {
                 <CalendarPlus size={16} /> Do it today
               </button>
             )}
+            {calendarReady() && (
+              <button className={`btn ${blocking ? 'btn-on' : ''}`} onClick={() => setBlocking(!blocking)}>
+                <CalendarClock size={16} /> Block time
+              </button>
+            )}
           </div>
+          {blocking && (
+            <BlockTime
+              key={task.id}
+              title={task.title}
+              minutes={Math.max(15, (task.estimate ?? 30) - task.spent)}
+              onDone={() => !isToday && planForToday(task.id)}
+            />
+          )}
 
           <section className="field">
             <label>Tiny steps</label>

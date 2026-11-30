@@ -14,6 +14,7 @@ import { Notes } from './views/Notes'
 import { Wins } from './views/Wins'
 import { WindDown } from './views/WindDown'
 import { Settings } from './views/Settings'
+import { unlock } from './lib/sync'
 
 function Welcome() {
   const finish = useStore((s) => s.finishOnboarding)
@@ -57,6 +58,37 @@ function Welcome() {
   )
 }
 
+function Unlock() {
+  const [token, setToken] = useState('')
+  const [err, setErr] = useState(false)
+  const [busy, setBusy] = useState(false)
+  return (
+    <div className="welcome">
+      <div className="welcome-card">
+        <Logo size={64} />
+        <h1>
+          Welcome back to ADHD<span>ial</span>
+        </h1>
+        <p className="lede">This ADHDial is protected. Enter the access key once on this device.</p>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault()
+            setBusy(true)
+            setErr(!(await unlock(token.trim())))
+            setBusy(false)
+          }}
+        >
+          <input autoFocus type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Access key" autoComplete="current-password" />
+          <button className="btn btn-primary btn-lg btn-block" type="submit" disabled={!token.trim() || busy}>
+            Unlock
+          </button>
+          {err && <p className="coral small">That key didn’t work. It’s the ADHDIAL_TOKEN set on the server.</p>}
+        </form>
+      </div>
+    </div>
+  )
+}
+
 function useTheme() {
   const { theme, calm } = useStore((s) => s.settings)
   useEffect(() => {
@@ -77,6 +109,7 @@ function useTheme() {
 export default function App() {
   const route = useRoute()
   const onboarded = useStore((s) => s.onboarded)
+  const syncStatus = useStore((s) => s.syncStatus)
   useTheme()
   useFocusEngine()
 
@@ -84,6 +117,8 @@ export default function App() {
     window.scrollTo(0, 0)
   }, [route.view, route.id])
 
+  if (syncStatus === 'locked') return <Unlock />
+  if (syncStatus === 'connecting') return <div className="welcome" aria-busy="true" />
   if (!onboarded) return <Welcome />
 
   let page: React.ReactNode

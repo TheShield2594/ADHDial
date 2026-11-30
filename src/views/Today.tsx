@@ -1,11 +1,68 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Dices, Play, Plus, Sparkles, Star } from 'lucide-react'
+import { CalendarDays, Dices, Play, Plus, Sparkles, Star } from 'lucide-react'
 import { useStore, type Energy, type Task } from '../store'
 import { go, useUI } from '../lib/nav'
 import { useFocus } from '../lib/focus'
 import { addDays, dayKey, fmtMinutes, greeting, pick, clockIn } from '../lib/util'
 import { ENERGY, EnergyPicker, Ring } from '../components/bits'
 import { TaskRow } from '../components/TaskRow'
+import { useCalendar, type CalEvent } from '../lib/calendar'
+
+const hm = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+
+/** "Next: Standup in 25 min" — turns the calendar into a felt sense of time. */
+function NextEvent({ events }: { events: CalEvent[] }) {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(t)
+  }, [])
+  const timed = events.filter((e) => !e.allDay)
+  const current = timed.find((e) => +new Date(e.start) <= now && +new Date(e.end) > now)
+  const next = timed.find((e) => +new Date(e.start) > now)
+  if (!current && !next) return null
+  const mins = next ? Math.round((+new Date(next.start) - now) / 60_000) : 0
+  const until = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins} min`
+  return (
+    <div className="next-event">
+      <CalendarDays size={18} />
+      {current && <span>Now: {current.title} (until {hm(current.end)})</span>}
+      {next && (
+        <span>
+          {current ? 'Then' : 'Next'}: {next.title} at {hm(next.start)} · <span className={mins <= 15 ? 'soon' : ''}>in {until}</span>
+          {!current && mins >= 20 && <span className="muted"> — room for a {Math.min(mins - 5, 45)}-min focus block</span>}
+        </span>
+      )}
+    </div>
+  )
+}
+
+function CalendarCard({ events }: { events: CalEvent[] }) {
+  const now = Date.now()
+  return (
+    <section className="card">
+      <h3>
+        <CalendarDays size={16} /> Calendar
+      </h3>
+      {events.length === 0 ? (
+        <p className="muted small">Nothing scheduled. Wide open.</p>
+      ) : (
+        <ul className="events">
+          {events.map((e) => {
+            const past = +new Date(e.end) <= now
+            const live = !past && +new Date(e.start) <= now
+            return (
+              <li key={e.id} className={past ? 'past' : live ? 'now' : ''}>
+                <time>{e.allDay ? 'All day' : hm(e.start)}</time>
+                <span>{e.title}</span>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}
 
 const MOODS = ['😣', '😕', '😐', '🙂', '😄'] as const
 
@@ -126,6 +183,7 @@ export function Today() {
   const openTask = useUI((s) => s.openTask)
   const [title, setTitle] = useState('')
   const [picking, setPicking] = useState(false)
+  const cal = useCalendar()
   const today = dayKey()
 
   const { big, rest, carried, doneToday, quickWins } = useMemo(() => {
@@ -179,6 +237,8 @@ export function Today() {
           {check.intention && <span className="intention">🎯 {check.intention}</span>}
         </div>
       )}
+
+      {cal.available && <NextEvent events={cal.events} />}
 
       {lastNote && (
         <div className="letter">
@@ -269,6 +329,8 @@ export function Today() {
               <div className="muted">done today{total ? ` of ${total}` : ''}</div>
             </div>
           </section>
+
+          {cal.available && <CalendarCard events={cal.events} />}
 
           {check?.energy === 'low' && quickWins.length > 0 && (
             <section className="card">

@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { Download, Upload } from 'lucide-react'
 import { exportState, useStore } from '../store'
+import { Connections } from './Connections'
 
 export function Settings() {
   const settings = useStore((s) => s.settings)
@@ -79,10 +80,12 @@ export function Settings() {
         </div>
       </section>
 
+      <Connections />
+
       <section className="card settings">
         <h3>Your data</h3>
         <p className="muted small">
-          Everything lives privately in this browser — no account, no cloud, no tracking. Back it up now and then (or to move to another device).
+          No ads, no tracking. Your data lives on your own ADHDial server (or only in this browser if there isn’t one). Export a backup now and then.
         </p>
         <div className="row gap wrap">
           <button className="btn" onClick={download}>
@@ -113,9 +116,10 @@ export function Settings() {
           className="btn btn-danger-ghost"
           onClick={() => {
             if (confirm('Erase everything and start fresh? This can’t be undone (export first!).')) {
-              localStorage.removeItem('adhdial-v1')
+              // Server mode: wipe the server copy too, by importing an empty, not-yet-onboarded dataset.
+              importAll({ tasks: [], projects: [], notes: [], onboarded: false })
               localStorage.removeItem('adhdial-focus')
-              location.reload()
+              setTimeout(() => location.reload(), 1500)
             }
           }}
         >

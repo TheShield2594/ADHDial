@@ -1,0 +1,331 @@
+/**
+ * ADHDial data model + every state change as a pure function.
+ *
+ * The browser and the server both run these exact functions. The browser applies an op
+ * optimistically and sends `{ type, args }` to the server, which applies the same op to
+ * the source of truth. MCP tools (Grok etc.) go through the same ops, so the app and the
+ * assistant can never disagree about what "complete a task" means.
+ *
+ * Ops must be deterministic: ids, timestamps and "today" are passed in, never generated here.
+ */
+
+export type Energy = 'low' | 'medium' | 'high'
+/** inbox = unsorted brain dump; next = ready; doing = in progress; done; someday = parked idea */
+export type Status = 'inbox' | 'next' | 'doing' | 'done' | 'someday'
+export const STATUSES: Status[] = ['inbox', 'next', 'doing', 'done', 'someday']
+export const ENERGIES: Energy[] = ['low', 'medium', 'high']
+
+export interface Step {
+  id: string
+  text: string
+  done: boolean
+}
+
+export interface Task {
+  id: string
+  title: string
+  notes: string
+  status: Status
+  projectId: string | null
+  energy: Energy | null
+  estimate: number | null // minutes
+  spent: number // minutes, logged via Focus sessions
+  steps: Step[]
+  /** Day the task is planned for (YYYY-MM-DD, in the user's timezone) */
+  plannedFor: string | null
+  /** One of the day's "Big 3" */
+  big: boolean
+  due: string | null
+  /** "Where I left off" breadcrumb so resuming is cheap */
+  leftOff: string
+  rolledOver: number
+  createdAt: number
+  doneAt: number | null
+}
+
+export interface Project {
+  id: string
+  name: string
+  emoji: string
+  color: string
+  why: string
+  archived: boolean
+  createdAt: number
+}
+
+export interface Note {
+  id: string
+  title: string
+  body: string
+  pinned: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export interface CheckIn {
+  energy: Energy
+  mood: 1 | 2 | 3 | 4 | 5
+  intention: string
+}
+
+export interface FocusLog {
+  id: string
+  taskId: string | null
+  minutes: number
+  at: number
+}
+
+export interface Settings {
+  theme: 'auto' | 'light' | 'dark'
+  calm: boolean
+  focusMinutes: number
+  breakMinutes: number
+  sound: boolean
+  bigLimit: number
+  wipLimit: number
+  name: string
+  /** IANA zone, set by the browser, so the server knows what "today" means */
+  timezone: string
+}
+
+export interface Data {
+  tasks: Task[]
+  projects: Project[]
+  notes: Note[]
+  checkIns: Record<string, CheckIn>
+  focusLog: FocusLog[]
+  shutdowns: Record<string, string>
+  settings: Settings
+  onboarded: boolean
+}
+
+export type Draft = Partial<Omit<Task, 'id' | 'createdAt'>> & { title: string }
+
+export const PALETTE = ['#FF6B4A', '#7C6CF2', '#2BB673', '#F2A93B', '#3BA7F2', '#E85BA8']
+
+export const defaultSettings: Settings = {
+  theme: 'auto',
+  calm: false,
+  focusMinutes: 20,
+  breakMinutes: 5,
+  sound: true,
+  bigLimit: 3,
+  wipLimit: 3,
+  name: '',
+  timezone: 'UTC',
+}
+
+/* ───────────── dates ───────────── */
+
+/** Calendar date (YYYY-MM-DD) of `d` in `timeZone` (defaults to the runtime's local zone). */
+export function dayKey(d: Date = new Date(), timeZone?: string): string {
+  if (!timeZone) {
+    const y = d.getFullYear()
+    const m = String(d.getMonth() + 1).padStart(2, '0')
+    const day = String(d.getDate()).padStart(2, '0')
+    return `${y}-${m}-${day}`
+  }
+  // en-CA formats as YYYY-MM-DD
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+}
+
+export function addDays(key: string, n: number): string {
+  const [y, m, d] = key.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d + n))
+  return dt.toISOString().slice(0, 10)
+}
+
+/* ───────────── factories ───────────── */
+
+export function newTask(id: string, now: number, d: Draft): Task {
+  return {
+    id,
+    notes: '',
+    status: 'inbox',
+    projectId: null,
+    energy: null,
+    estimate: null,
+    spent: 0,
+    steps: [],
+    plannedFor: null,
+    big: false,
+    due: null,
+    leftOff: '',
+    rolledOver: 0,
+    createdAt: now,
+    doneAt: null,
+    ...d,
+  }
+}
+
+export function emptyData(): Data {
+  return {
+    tasks: [],
+    projects: [],
+    notes: [],
+    checkIns: {},
+    focusLog: [],
+    shutdowns: {},
+    settings: { ...defaultSettings },
+    onboarded: false,
+  }
+}
+
+/** Friendly starter content so a first-time user isn't staring at a blank page. */
+export function seedData(today: string, idGen: () => string, now = Date.now()): Data {
+  const home: Project = { id: idGen(), name: 'Home base', emoji: '🏡', color: PALETTE[2], why: 'A calm house = a calmer head.', archived: false, createdAt: now }
+  const work: Project = { id: idGen(), name: 'Work', emoji: '💼', color: PALETTE[1], why: 'Show up, do good work, log off on time.', archived: false, createdAt: now }
+  const t = (title: string, extra: Partial<Task> = {}) => newTask(idGen(), now, { title, status: 'next', ...extra })
+  return {
+    ...emptyData(),
+    projects: [home, work],
+    tasks: [
+      t('Take a tour of ADHDial', {
+        plannedFor: today,
+        big: true,
+        energy: 'low',
+        estimate: 5,
+        steps: [
+          { id: idGen(), text: 'Tap a task to open it', done: false },
+          { id: idGen(), text: 'Press ⌘K / Ctrl+K to brain-dump anything', done: false },
+          { id: idGen(), text: 'Hit ▶ Focus on a task to start a timer', done: false },
+        ],
+      }),
+      t('Reply to the email that’s been sitting there', { projectId: work.id, energy: 'medium', estimate: 10, plannedFor: today }),
+      t('Prep slides for Thursday', { projectId: work.id, energy: 'high', estimate: 45, steps: [{ id: idGen(), text: 'Open last month’s deck', done: false }] }),
+      t('Laundry: just start one load', { projectId: home.id, energy: 'low', estimate: 5 }),
+      t('Book dentist appointment', { status: 'inbox', energy: 'low', estimate: 5 }),
+      t('Learn watercolor?', { status: 'someday', projectId: home.id }),
+    ],
+    notes: [
+      {
+        id: idGen(),
+        title: 'How my brain works best',
+        pinned: true,
+        createdAt: now,
+        updatedAt: now,
+        body: 'A living note about me. #me\n\n- Best focus time: \n- Things that help me start: \n- Things that drain me: \n\nLink to other notes like [[Ideas parking lot]].',
+      },
+      { id: idGen(), title: 'Ideas parking lot', pinned: false, createdAt: now, updatedAt: now, body: 'Ideas go here so they stop buzzing around. #ideas\n' },
+    ],
+  }
+}
+
+/* ───────────── ops ───────────── */
+
+const mapTask = (d: Data, id: string, f: (t: Task) => Task): Data => ({ ...d, tasks: d.tasks.map((t) => (t.id === id ? f(t) : t)) })
+
+export const ops = {
+  addTask: (d: Data, a: { id: string; now: number; draft: Draft }): Data => ({ ...d, tasks: [newTask(a.id, a.now, a.draft), ...d.tasks] }),
+  updateTask: (d: Data, a: { id: string; patch: Partial<Task> }): Data => {
+    // never let a patch change identity
+    const { id: _ignore, createdAt: _c, ...patch } = a.patch
+    void _ignore
+    void _c
+    return mapTask(d, a.id, (t) => ({ ...t, ...patch }))
+  },
+  deleteTask: (d: Data, a: { id: string }): Data => ({ ...d, tasks: d.tasks.filter((t) => t.id !== a.id) }),
+  completeTask: (d: Data, a: { id: string; now: number }): Data =>
+    mapTask(d, a.id, (t) => ({ ...t, status: 'done', doneAt: a.now, steps: t.steps.map((s) => ({ ...s, done: true })) })),
+  reopenTask: (d: Data, a: { id: string }): Data => mapTask(d, a.id, (t) => ({ ...t, status: 'next', doneAt: null })),
+  toggleStep: (d: Data, a: { taskId: string; stepId: string }): Data =>
+    mapTask(d, a.taskId, (t) => ({ ...t, steps: t.steps.map((s) => (s.id === a.stepId ? { ...s, done: !s.done } : s)) })),
+  addStep: (d: Data, a: { taskId: string; id: string; text: string }): Data =>
+    mapTask(d, a.taskId, (t) => ({ ...t, steps: [...t.steps, { id: a.id, text: a.text, done: false }] })),
+  removeStep: (d: Data, a: { taskId: string; stepId: string }): Data =>
+    mapTask(d, a.taskId, (t) => ({ ...t, steps: t.steps.filter((s) => s.id !== a.stepId) })),
+  planForToday: (d: Data, a: { id: string; today: string; big?: boolean }): Data => {
+    const bigCount = d.tasks.filter((t) => t.plannedFor === a.today && t.big && t.status !== 'done' && t.id !== a.id).length
+    const asBig = !!a.big && bigCount < d.settings.bigLimit
+    return mapTask(d, a.id, (t) => ({
+      ...t,
+      plannedFor: a.today,
+      big: asBig,
+      status: t.status === 'inbox' || t.status === 'someday' ? 'next' : t.status,
+    }))
+  },
+  unplan: (d: Data, a: { id: string }): Data => mapTask(d, a.id, (t) => ({ ...t, plannedFor: null, big: false })),
+  rollOver: (d: Data, a: { id: string; today: string }): Data =>
+    mapTask(d, a.id, (t) => ({ ...t, plannedFor: addDays(a.today, 1), big: false, rolledOver: t.rolledOver + 1 })),
+
+  addProject: (d: Data, a: { id: string; now: number; project: Partial<Project> & { name: string } }): Data => ({
+    ...d,
+    projects: [
+      ...d.projects,
+      { emoji: '✨', color: PALETTE[d.projects.length % PALETTE.length], why: '', archived: false, ...a.project, id: a.id, createdAt: a.now },
+    ],
+  }),
+  updateProject: (d: Data, a: { id: string; patch: Partial<Project> }): Data => ({
+    ...d,
+    projects: d.projects.map((p) => (p.id === a.id ? { ...p, ...a.patch, id: p.id } : p)),
+  }),
+  deleteProject: (d: Data, a: { id: string }): Data => ({
+    ...d,
+    projects: d.projects.filter((p) => p.id !== a.id),
+    tasks: d.tasks.map((t) => (t.projectId === a.id ? { ...t, projectId: null } : t)),
+  }),
+
+  addNote: (d: Data, a: { id: string; now: number; note?: Partial<Note> }): Data => ({
+    ...d,
+    notes: [{ title: '', body: '', pinned: false, ...a.note, id: a.id, createdAt: a.now, updatedAt: a.now }, ...d.notes],
+  }),
+  updateNote: (d: Data, a: { id: string; now: number; patch: Partial<Note> }): Data => ({
+    ...d,
+    notes: d.notes.map((n) => (n.id === a.id ? { ...n, ...a.patch, id: n.id, updatedAt: a.now } : n)),
+  }),
+  deleteNote: (d: Data, a: { id: string }): Data => ({ ...d, notes: d.notes.filter((n) => n.id !== a.id) }),
+
+  checkIn: (d: Data, a: { day: string; checkIn: CheckIn }): Data => ({ ...d, checkIns: { ...d.checkIns, [a.day]: a.checkIn } }),
+  logFocus: (d: Data, a: { id: string; taskId: string | null; minutes: number; now: number }): Data => ({
+    ...d,
+    focusLog: [...d.focusLog, { id: a.id, taskId: a.taskId, minutes: a.minutes, at: a.now }],
+    tasks: a.taskId ? d.tasks.map((t) => (t.id === a.taskId ? { ...t, spent: t.spent + a.minutes } : t)) : d.tasks,
+  }),
+  saveShutdown: (d: Data, a: { day: string; text: string }): Data => ({ ...d, shutdowns: { ...d.shutdowns, [a.day]: a.text } }),
+  updateSettings: (d: Data, a: { patch: Partial<Settings> }): Data => ({ ...d, settings: { ...d.settings, ...a.patch } }),
+  finishOnboarding: (d: Data, a: { name: string }): Data => ({ ...d, onboarded: true, settings: { ...d.settings, name: a.name } }),
+  importAll: (_d: Data, a: { data: Data }): Data => normalize(a.data),
+}
+
+export type Ops = typeof ops
+export type OpType = keyof Ops
+export type Op = { [K in OpType]: { type: K; args: Parameters<Ops[K]>[1] } }[OpType]
+
+export function applyOp(d: Data, op: Op): Data {
+  const fn = ops[op.type] as (d: Data, a: unknown) => Data
+  if (!fn) throw new Error(`Unknown op: ${String(op.type)}`)
+  return fn(d, op.args)
+}
+
+/** Accept anything shaped like ADHDial data (an export file, an old version) and fill the gaps. */
+export function normalize(input: unknown): Data {
+  const d = (input ?? {}) as Partial<Data>
+  if (!Array.isArray(d.tasks) || !Array.isArray(d.projects) || !Array.isArray(d.notes)) throw new Error('Not ADHDial data')
+  return {
+    tasks: d.tasks.map((t) => newTask(t.id, t.createdAt ?? Date.now(), t)),
+    projects: d.projects,
+    notes: d.notes,
+    checkIns: d.checkIns ?? {},
+    focusLog: d.focusLog ?? [],
+    shutdowns: d.shutdowns ?? {},
+    settings: { ...defaultSettings, ...(d.settings ?? {}) },
+    onboarded: d.onboarded ?? true,
+  }
+}
+
+/* ───────────── queries shared by UI + MCP ───────────── */
+
+/** "What should I do right now?" — Big 3 first, then energy match, then short tasks on low days. */
+export function suggestTasks(d: Data, today: string, energy: Energy | null, minutes?: number): Task[] {
+  const open = d.tasks.filter((t) => t.status !== 'done' && t.status !== 'inbox' && t.status !== 'someday')
+  const fits = (t: Task) => minutes == null || t.estimate == null || t.estimate - t.spent <= minutes
+  const score = (t: Task) =>
+    (t.plannedFor === today ? 4 : 0) +
+    (t.big ? 3 : 0) +
+    (t.status === 'doing' ? 2 : 0) +
+    (energy && t.energy === energy ? 2 : 0) +
+    (energy === 'low' && (t.estimate ?? 99) <= 15 ? 1 : 0) +
+    (t.due && t.due <= addDays(today, 1) ? 3 : 0) -
+    (energy === 'low' && t.energy === 'high' ? 3 : 0)
+  return open.filter(fits).sort((a, b) => score(b) - score(a))
+}

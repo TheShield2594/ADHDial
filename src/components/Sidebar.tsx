@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { FolderKanban, Inbox, NotebookPen, Settings, Sparkles, Sun, Sunset, Timer, Zap } from 'lucide-react'
+import { Cloud, CloudOff, FolderKanban, HardDrive, RefreshCw, Inbox, NotebookPen, Settings, Sparkles, Sun, Sunset, Timer, Zap } from 'lucide-react'
 import { useStore } from '../store'
 import { go, useUI, type View } from '../lib/nav'
 import { fmtClock, remainingMs, useFocus } from '../lib/focus'
@@ -34,6 +34,23 @@ export function FocusPill() {
   )
 }
 
+export function SyncBadge() {
+  const s = useStore((st) => st.syncStatus)
+  const map = {
+    local: { Icon: HardDrive, label: 'On this device', cls: '' },
+    connecting: { Icon: RefreshCw, label: 'Connecting…', cls: '' },
+    synced: { Icon: Cloud, label: 'Synced', cls: 'ok' },
+    saving: { Icon: RefreshCw, label: 'Saving…', cls: 'ok' },
+    offline: { Icon: CloudOff, label: 'Offline — will sync', cls: 'warn' },
+    locked: { Icon: CloudOff, label: 'Locked', cls: 'warn' },
+  }[s]
+  return (
+    <a href="#/settings" className={`sync-badge ${map.cls}`} title="Sync status — see Settings › Connections">
+      <map.Icon size={14} /> {map.label}
+    </a>
+  )
+}
+
 export function Sidebar({ current }: { current: View }) {
   const inboxCount = useStore((s) => s.tasks.filter((t) => t.status === 'inbox').length)
   const setPalette = useUI((s) => s.setPalette)
@@ -63,6 +80,7 @@ export function Sidebar({ current }: { current: View }) {
       </ul>
       <div className="sidebar-foot">
         <FocusPill />
+        <SyncBadge />
         <a href="#/settings" className={current === 'settings' ? 'active' : ''}>
           <Settings size={19} />
           <span>Settings</span>
