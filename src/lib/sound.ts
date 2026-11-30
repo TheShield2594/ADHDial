@@ -1,0 +1,80 @@
+import confetti from 'canvas-confetti'
+import { useStore } from '../store'
+
+let ctx: AudioContext | null = null
+let noise: { src: AudioBufferSourceNode; gain: GainNode } | null = null
+
+function audio(): AudioContext {
+  if (!ctx) ctx = new AudioContext()
+  if (ctx.state === 'suspended') void ctx.resume()
+  return ctx
+}
+
+/** Brown noise generated in-browser (no assets). Many ADHD folks find low, steady noise helps focus. */
+export function startNoise(volume = 0.25) {
+  if (noise) return
+  const ac = audio()
+  const len = ac.sampleRate * 4
+  const buf = ac.createBuffer(1, len, ac.sampleRate)
+  const data = buf.getChannelData(0)
+  let last = 0
+  for (let i = 0; i < len; i++) {
+    const white = Math.random() * 2 - 1
+    last = (last + 0.02 * white) / 1.02
+    data[i] = last * 3.5
+  }
+  const src = ac.createBufferSource()
+  src.buffer = buf
+  src.loop = true
+  const gain = ac.createGain()
+  gain.gain.value = 0
+  gain.gain.linearRampToValueAtTime(volume, ac.currentTime + 1.5)
+  src.connect(gain).connect(ac.destination)
+  src.start()
+  noise = { src, gain }
+}
+
+export function stopNoise() {
+  if (!noise || !ctx) return
+  const { src, gain } = noise
+  gain.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.8)
+  setTimeout(() => src.stop(), 900)
+  noise = null
+}
+
+export const noiseOn = () => noise !== null
+
+/** Soft two-tone chime for transitions — gentle, not alarming. */
+export function chime(kind: 'start' | 'end' | 'warn' = 'end') {
+  if (!useStore.getState().settings.sound) return
+  const ac = audio()
+  const notes = kind === 'start' ? [523.25, 659.25] : kind === 'warn' ? [440] : [659.25, 523.25, 783.99]
+  notes.forEach((f, i) => {
+    const o = ac.createOscillator()
+    const g = ac.createGain()
+    o.type = 'sine'
+    o.frequency.value = f
+    const t = ac.currentTime + i * 0.18
+    g.gain.setValueAtTime(0, t)
+    g.gain.linearRampToValueAtTime(0.18, t + 0.02)
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.2)
+    o.connect(g).connect(ac.destination)
+    o.start(t)
+    o.stop(t + 1.3)
+  })
+}
+
+/** A small dopamine hit for finishing. Calm mode / reduced motion swaps it for nothing. */
+export function celebrate(big = false) {
+  const calm = useStore.getState().settings.calm
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (calm || reduce) return
+  confetti({
+    particleCount: big ? 140 : 50,
+    spread: big ? 100 : 60,
+    startVelocity: big ? 45 : 30,
+    origin: { y: 0.7 },
+    colors: ['#FF6B4A', '#7C6CF2', '#2BB673', '#F2A93B'],
+    disableForReducedMotion: true,
+  })
+}
