@@ -15,6 +15,7 @@ const text = z.string().max(100_000)
 const status = z.enum(STATUSES as [Status, ...Status[]])
 const energy = z.enum(ENERGIES as [Energy, ...Energy[]])
 const minutes = z.number().finite().min(0).max(100_000)
+const clockHour = z.number().int().min(0).max(23)
 
 const step = z.object({ id, text, done: z.boolean() })
 const source = z.object({ app: z.string().max(200), id: z.string().max(500), link: z.string().max(4000).optional() })
@@ -88,6 +89,12 @@ const settingsPatch = z
     anchorFrom: z.number().int().min(0).max(24),
     anchorTo: z.number().int().min(0).max(24),
     focusNudge: z.boolean(),
+    remindFocus: z.boolean(),
+    remindDueAt: clockHour.nullable(),
+    remindBigAt: clockHour.nullable(),
+    remindWindDownAt: clockHour.nullable(),
+    quietFrom: clockHour.nullable(),
+    quietTo: clockHour,
   })
   .partial()
 

@@ -28,6 +28,7 @@ import {
 import { ComposioHub, isApp } from './composio.ts'
 import { createMcpServer } from './mcp.ts'
 import { dayRange } from './time.ts'
+import { Push } from './push.ts'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 // Plain `npm start` should pick up .env just like docker compose does.
@@ -40,6 +41,12 @@ const VERSION = '1.1.1'
 
 const db = new DB(DATA_DIR)
 const hub = new ComposioHub(process.env.COMPOSIO_API_KEY, process.env.COMPOSIO_USER_PREFIX ?? 'adhdial')
+const push = new Push(db, {
+  publicKey: process.env.VAPID_PUBLIC_KEY || undefined,
+  privateKey: process.env.VAPID_PRIVATE_KEY || undefined,
+  subject: process.env.VAPID_SUBJECT || undefined,
+  publicUrl: process.env.PUBLIC_URL,
+})
 
 /**
  * First-run protection: until an admin exists, creating the first account needs a setup code
@@ -292,6 +299,56 @@ app.post('/api/ops', auth, (req, res) => {
   }
 })
 
+/* ───────────── reminders (Web Push) ───────────── */
+
+/** Push services are public hosts; never let a subscription point the server at its own network. */
+const publicHost = (endpoint: string) => {
+  try {
+    const h = new URL(endpoint).hostname.replace(/^\[|\]$/g, '').toLowerCase()
+    if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal') || !h.includes('.')) return false
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(':')) return false // IP literals: push services use names
+    return true
+  } catch {
+    return false
+  }
+}
+
+const pushSub = (x: unknown) => {
+  const s = x as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null
+  const ok =
+    !!s &&
+    typeof s.endpoint === 'string' &&
+    s.endpoint.startsWith('https://') &&
+    publicHost(s.endpoint) &&
+    s.endpoint.length < 2000 &&
+    typeof s.keys?.p256dh === 'string' &&
+    typeof s.keys?.auth === 'string' &&
+    s.keys.p256dh.length < 500 &&
+    s.keys.auth.length < 500
+  return ok ? { endpoint: s!.endpoint as string, keys: { p256dh: s!.keys!.p256dh as string, auth: s!.keys!.auth as string } } : null
+}
+
+/** The key a device subscribes with, and whether this device (by its endpoint) already is. */
+app.get('/api/push', auth, sessionOnly, (req, res) => {
+  const endpoint = typeof req.query.endpoint === 'string' ? req.query.endpoint : ''
+  res.json({ publicKey: push.publicKey, subscribed: !!endpoint && db.hasPushSub(req.user!.id, endpoint) })
+})
+app.post('/api/push/subscribe', auth, sessionOnly, (req, res) => {
+  const s = pushSub(req.body?.subscription)
+  if (!s) return bad(res, 'That doesn’t look like a push subscription.')
+  db.addPushSub(req.user!.id, s, req.headers['user-agent'] ?? '')
+  res.json({ ok: true })
+})
+app.post('/api/push/unsubscribe', auth, sessionOnly, (req, res) => {
+  if (typeof req.body?.endpoint === 'string') db.removePushSub(req.body.endpoint, req.user!.id)
+  res.json({ ok: true })
+})
+app.post('/api/push/test', auth, sessionOnly, async (req, res) => {
+  if (limited(`push:${req.user!.id}`, 10)) return bad(res, 'That’s plenty of tests for now. Try again in a few minutes.', 429)
+  const sent = await push.send(req.user!.id, { title: 'Reminders are on 🌿', body: 'This is how they’ll look. Quiet, and only when you asked.', tag: 'adhdial-test', hash: '#/settings' })
+  res.json({ sent })
+})
+
 /* ───────────── integrations ───────────── */
 
 app.get('/api/integrations', auth, async (req, res) => {
@@ -439,6 +496,7 @@ function purgeTrash() {
   }
 }
 purgeTrash()
+push.start()
 setInterval(() => {
   db.pruneSessions()
   purgeTrash()

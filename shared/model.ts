@@ -197,6 +197,21 @@ export interface Settings {
   anchorTo: number
   /** After about 90 minutes of unbroken focus, a gentle "stand up, drink some water" */
   focusNudge: boolean
+  /*
+   * Reminders, sent as push notifications to devices she turned them on for (Settings →
+   * Reminders), so they arrive even when the app is closed. All opt-in; an hour is local time.
+   */
+  /** A focus block or break ended */
+  remindFocus: boolean
+  /** Hour for a morning heads-up about what's due today, or null for none */
+  remindDueAt: number | null
+  /** Hour for "Ready to pick today's three?", or null for none */
+  remindBigAt: number | null
+  /** Hour for a Wind Down reminder, or null for none */
+  remindWindDownAt: number | null
+  /** Do not disturb from this hour until `quietTo` (no scheduled reminders), or null for never */
+  quietFrom: number | null
+  quietTo: number
 }
 
 /** Something let go of: kept for {@link TRASH_DAYS} days so it can come back, then gone for good. */
@@ -263,6 +278,12 @@ export const defaultSettings: Settings = {
   anchorFrom: 9,
   anchorTo: 17,
   focusNudge: false,
+  remindFocus: true,
+  remindDueAt: null,
+  remindBigAt: null,
+  remindWindDownAt: null,
+  quietFrom: 22,
+  quietTo: 7,
 }
 
 /* ───────────── dates ───────────── */
@@ -293,7 +314,22 @@ function cleanSettings(s: Settings): Settings {
     anchorFrom: safeHour(s.anchorFrom, defaultSettings.anchorFrom),
     anchorTo: safeHour(s.anchorTo, defaultSettings.anchorTo),
     focusNudge: !!s.focusNudge,
+    remindFocus: s.remindFocus !== false,
+    remindDueAt: safeClockHour(s.remindDueAt),
+    remindBigAt: safeClockHour(s.remindBigAt),
+    remindWindDownAt: safeClockHour(s.remindWindDownAt),
+    quietFrom: safeClockHour(s.quietFrom),
+    quietTo: safeClockHour(s.quietTo) ?? defaultSettings.quietTo,
   }
+}
+
+/** An hour on the clock, 0–23, or null. */
+export const safeClockHour = (h: unknown): number | null => (typeof h === 'number' && Number.isInteger(h) && h >= 0 && h <= 23 ? h : null)
+
+/** Is `hour` inside a quiet window from `from` until `to` (which may run past midnight)? */
+export function inQuietHours(hour: number, from: number | null, to: number): boolean {
+  if (from == null || from === to) return false
+  return from < to ? hour >= from && hour < to : hour >= from || hour < to
 }
 
 /** A valid IANA zone, or 'UTC'. Settings come from clients and backups, so never trust them blindly. */

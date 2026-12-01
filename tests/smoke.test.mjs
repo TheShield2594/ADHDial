@@ -374,3 +374,20 @@ test('focus timer: one device starts it, another sees and stops it', async () =>
   assert.equal(row.phase, 'idle', 'stored in the database')
   assert.equal((await laptop('/api/state')).body.data.focus.phase, 'idle')
 })
+
+test('reminders: subscribing checks the subscription and stays with its account', async () => {
+  const a = agent()
+  assert.equal((await a('/api/auth/login', { method: 'POST', body: { email: 'a@x.com', password: 'password123' } })).status, 200)
+  const info = await a('/api/push')
+  assert.equal(info.status, 200)
+  assert.ok(info.body.publicKey.length > 80)
+  const sub = (endpoint) => ({ subscription: { endpoint, keys: { p256dh: 'BAbc', auth: 'xyz' } } })
+  for (const bad of ['http://push.example.com/x', 'https://localhost/x', 'https://127.0.0.1/x', 'https://10.0.0.5/x', 'https://router/x'])
+    assert.equal((await a('/api/push/subscribe', { method: 'POST', body: sub(bad) })).status, 400, `refused: ${bad}`)
+  const ep = 'https://push.example.com/smoke-device'
+  assert.equal((await a('/api/push/subscribe', { method: 'POST', body: sub(ep) })).status, 200)
+  assert.equal((await a(`/api/push?endpoint=${encodeURIComponent(ep)}`)).body.subscribed, true)
+  await a('/api/push/unsubscribe', { method: 'POST', body: { endpoint: ep } })
+  assert.equal((await a(`/api/push?endpoint=${encodeURIComponent(ep)}`)).body.subscribed, false)
+  assert.equal((await a('/api/ops', { method: 'POST', body: { ops: [{ type: 'updateSettings', args: { patch: { remindDueAt: 25 } } }] } })).status, 400, 'hours are checked')
+})

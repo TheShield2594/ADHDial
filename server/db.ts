@@ -170,7 +170,34 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE user_state ADD COLUMN focus TEXT;
   `,
+  // Reminders: push subscriptions per device, what was already sent, and the server's own keys.
+  `
+  CREATE TABLE push_subscriptions (
+    endpoint TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    user_agent TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX push_subscriptions_user ON push_subscriptions(user_id);
+  CREATE TABLE reminders_sent (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, key)
+  );
+  CREATE TABLE server_kv (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  `,
 ]
+
+export interface PushSub {
+  endpoint: string
+  keys: { p256dh: string; auth: string }
+}
 
 /* ───────────── row mapping ───────────── */
 
@@ -400,6 +427,34 @@ export class DB {
       expiresAt: num(r.expires_at),
     }))
   revokeInvite = (id: string) => this.run('DELETE FROM invites WHERE id = ?', id)
+
+  /* ── server settings (VAPID keys) ── */
+
+  kvGet = (key: string) => strOrNull(this.get('SELECT value FROM server_kv WHERE key = ?', key)?.value)
+  kvSet = (key: string, value: string) => this.run('INSERT OR REPLACE INTO server_kv (key, value) VALUES (?,?)', key, value)
+
+  /* ── push subscriptions & reminders ── */
+
+  /** A device's subscription. The same endpoint signing in as someone else moves to them. */
+  addPushSub = (userId: string, s: PushSub, userAgent = '') =>
+    this.run(
+      'INSERT OR REPLACE INTO push_subscriptions (endpoint, user_id, p256dh, auth, user_agent, created_at) VALUES (?,?,?,?,?,?)',
+      s.endpoint,
+      userId,
+      s.keys.p256dh,
+      s.keys.auth,
+      userAgent.slice(0, 200),
+      Date.now(),
+    )
+  removePushSub = (endpoint: string, userId?: string) =>
+    userId ? this.run('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?', endpoint, userId) : this.run('DELETE FROM push_subscriptions WHERE endpoint = ?', endpoint)
+  pushSubs = (userId: string): PushSub[] =>
+    this.all('SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?', userId).map((r) => ({ endpoint: str(r.endpoint), keys: { p256dh: str(r.p256dh), auth: str(r.auth) } }))
+  hasPushSub = (userId: string, endpoint: string) => !!this.get('SELECT 1 AS x FROM push_subscriptions WHERE user_id = ? AND endpoint = ?', userId, endpoint)
+  pushUsers = () => this.all('SELECT DISTINCT user_id FROM push_subscriptions').map((r) => str(r.user_id))
+  /** True the first time this reminder is claimed, so each one is sent once (even across restarts). */
+  claimReminder = (userId: string, key: string) => this.run('INSERT OR IGNORE INTO reminders_sent (user_id, key, at) VALUES (?,?,?)', userId, key, Date.now()).changes > 0
+  pruneReminders = (before: number) => this.run('DELETE FROM reminders_sent WHERE at < ?', before)
 
   /* ── per-user data ── */
 
