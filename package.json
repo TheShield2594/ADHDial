@@ -10,7 +10,8 @@
     "start": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx server/index.ts",
     "typecheck": "tsc -b",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "@composio/core": "^0.32.0",
