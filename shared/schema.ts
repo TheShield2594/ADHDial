@@ -34,7 +34,7 @@ const taskFields = {
   energy: energy.nullable(),
   estimate: minutes.nullable(),
   spent: minutes,
-  steps: z.array(step).max(500),
+  steps: z.array(step),
   plannedFor: day.nullable(),
   big: z.boolean(),
   due: day.nullable(),
@@ -94,7 +94,7 @@ export const opArgs: { [K in OpType]: z.ZodType } = {
   toggleStep: z.object({ taskId: id, stepId: id }),
   addStep: z.object({ taskId: id, id, text }),
   removeStep: z.object({ taskId: id, stepId: id }),
-  planForToday: z.object({ id, today: day, big: z.boolean().optional() }),
+  planForToday: z.object({ id, today: day, big: z.boolean().optional(), asOf: day.optional() }),
   unplan: z.object({ id }),
   rollOver: z.object({ id, today: day }),
   carryForward: z.object({ id, today: day }),
@@ -123,7 +123,8 @@ export const opArgs: { [K in OpType]: z.ZodType } = {
 export function parseOp(raw: unknown): { ok: true; op: { type: OpType; args: unknown } } | { ok: false; error: string } {
   if (!raw || typeof raw !== 'object') return { ok: false, error: 'An op must be an object.' }
   const { type, args } = raw as { type?: unknown; args?: unknown }
-  if (typeof type !== 'string' || !Object.prototype.hasOwnProperty.call(opArgs, type)) return { ok: false, error: `Unknown op: ${String(type)}` }
+  if (typeof type !== 'string') return { ok: false, error: 'An op type must be a string.' }
+  if (!Object.prototype.hasOwnProperty.call(opArgs, type)) return { ok: false, error: `Unknown op: ${type.slice(0, 50)}` }
   const r = opArgs[type as OpType].safeParse(args)
   if (!r.success) {
     const issue = r.error.issues[0]

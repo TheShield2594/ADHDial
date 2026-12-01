@@ -51,6 +51,7 @@ export function parkSomeday(id: string) {
   const t = s().tasks.find((x) => x.id === id)
   if (!t || t.status === 'done') return
   const before = { status: t.status, plannedFor: t.plannedFor, big: t.big }
+  s().carryForward(id) // a missed plan day is counted before the plan is cleared
   s().updateTask(id, { status: 'someday', plannedFor: null, big: false })
   toast(`Parked “${short(t.title)}” in Someday`, () => s().updateTask(id, before))
 }

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, renameSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { freshExternal, normalize, safeTimeZone, type Op } from '../shared/model.ts'
+import { freshExternal, normalize, safeDayStart, safeTimeZone, type Op } from '../shared/model.ts'
 import { parseOp } from '../shared/schema.ts'
 import { DB, secret, type Role, type User } from './db.ts'
 import {
@@ -350,7 +350,7 @@ app.get('/api/calendar', auth, async (req, res) => {
     const uid = req.user!.id
     const day = typeof req.query.date === 'string' ? req.query.date : db.today(uid)
     const tz = safeTimeZone(db.load(uid).data.settings.timezone)
-    const [a, b] = dayRange(day, tz, Math.min(14, Number(req.query.days) || 1))
+    const [a, b] = dayRange(day, tz, Math.min(14, Number(req.query.days) || 1), safeDayStart(db.load(uid).data.settings.dayStartsAt))
     res.json({ available: true, events: await hub.forUser(uid).events(a, b, tz) })
   } catch (e) {
     res.json({ available: false, events: [], error: (e as Error).message })

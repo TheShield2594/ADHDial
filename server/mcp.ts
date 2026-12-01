@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { addDays, carryCount, ENERGIES, logicalDay, externalDraft, freshExternal, repeatLabel, REPEAT_UNITS, safeTimeZone, STATUSES, suggestTasks, type Data, type Energy, type Op, type Repeat, type Task } from '../shared/model.ts'
+import { addDays, carryCount, ENERGIES, logicalDay, safeDayStart, externalDraft, freshExternal, repeatLabel, REPEAT_UNITS, safeTimeZone, STATUSES, suggestTasks, type Data, type Energy, type Op, type Repeat, type Task } from '../shared/model.ts'
 import type { DB } from './db.ts'
 import { uid } from './db.ts'
 import type { ComposioHub } from './composio.ts'
@@ -120,7 +120,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
   async function calendarFor(day: string, days = 1) {
     if (!cal.configured) return { available: false as const, reason: 'Composio not configured' }
     try {
-      const [a, b] = dayRange(day, tz(), days)
+      const [a, b] = dayRange(day, tz(), days, safeDayStart(db.data.settings.dayStartsAt))
       const events = await cal.events(a, b, tz())
       return {
         available: true as const,
@@ -613,7 +613,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
       await cal.createEvent({ title: `🎯 ${t.title}`, start: at, minutes: mins, description: 'Time block from ADHDial', timezone: tz() })
       const day = dayOf(at.getTime())
       // Same planning op as "today", aimed at the block's day, so the Big 3 limit applies to that day.
-      apply({ type: 'planForToday', args: { id: t.id, today: day, big: t.big } })
+      apply({ type: 'planForToday', args: { id: t.id, today: day, big: t.big, asOf: db.today() } })
       return `Blocked ${mins} min for "${t.title}" at ${fmtTime(at.toISOString(), tz())} on ${day}.`
     }),
   )

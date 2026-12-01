@@ -202,3 +202,27 @@ test('op arguments are checked before they reach the data', () => {
   ])
     assert.ok(parseOp(op).ok, op.type)
 })
+
+test('review fixes: DST-safe day start, time blocks, malformed op types', () => {
+  const ny = (iso) => logicalDay(new Date(iso), 'America/New_York', 4)
+  // Spring forward (Mar 8 2026, 2 am → 3 am EDT)
+  assert.equal(ny('2026-03-08T07:59:59.999Z'), '2026-03-07', '3:59:59.999 EDT is still the night before')
+  assert.equal(ny('2026-03-08T08:00:00Z'), '2026-03-08', '4:00 EDT starts the day')
+  assert.equal(ny('2026-03-08T08:30:00Z'), '2026-03-08')
+  // Fall back (Nov 1 2026, 2 am → 1 am EST)
+  assert.equal(ny('2026-11-01T08:30:00Z'), '2026-10-31', '3:30 EST is still the night before')
+  assert.equal(ny('2026-11-01T08:59:59.999Z'), '2026-10-31')
+  assert.equal(ny('2026-11-01T09:00:00Z'), '2026-11-01', '4:00 EST starts the day')
+
+  // Blocking time on a later day doesn't count today's plan as missed.
+  let d = withTask({ title: 'Report', plannedFor: '2026-03-02' })
+  d = run(d, { type: 'planForToday', args: { id: 't', today: '2026-03-05', asOf: '2026-03-02' } })
+  assert.equal(d.tasks[0].rolledOver, 0)
+  assert.equal(d.tasks[0].plannedFor, '2026-03-05')
+
+  const bad = parseOp({ type: { toString: null }, args: {} })
+  assert.equal(bad.ok, false)
+  assert.ok(parseOp({ type: 'addStep', args: { taskId: 't', id: 's', text: 'x' } }).ok)
+  const many = withTask({ title: 'Long', steps: Array.from({ length: 600 }, (_, i) => ({ id: `s${i}`, text: 'x', done: false })) }).tasks[0]
+  assert.ok(parseOp({ type: 'restoreTask', args: { task: many } }).ok, 'Undo restores tasks with any number of steps')
+})

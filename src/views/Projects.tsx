@@ -21,7 +21,7 @@ const COLUMNS: { status: Status; label: string; hint: string }[] = [
 const columnOf = (t: Task): Status => (t.status === 'inbox' ? 'next' : t.status)
 
 type Drag = { id: string; x: number; y: number }
-type Pending = { id: string; x: number; y: number; touch: boolean; timer?: number; active: boolean }
+type Pending = { id: string; pointerId: number; x: number; y: number; touch: boolean; timer?: number; active: boolean }
 
 /**
  * Drag cards with pointer events, so mouse, pen and touch all work. A mouse drag starts after a
@@ -55,7 +55,7 @@ function useCardDrag(onDrop: (id: string, to: Status) => void) {
     }
     const move = (e: PointerEvent) => {
       const p = pending.current
-      if (!p) return
+      if (!p || e.pointerId !== p.pointerId) return
       const far = Math.hypot(e.clientX - p.x, e.clientY - p.y)
       if (!p.active) {
         if (p.touch) {
@@ -68,25 +68,29 @@ function useCardDrag(onDrop: (id: string, to: Status) => void) {
     }
     const up = (e: PointerEvent) => {
       const p = pending.current
-      if (p?.active) {
-        swallowClick.current = true // the click that follows a drop must not open the card
+      if (!p || e.pointerId !== p.pointerId) return
+      if (p.active) {
+        // Only the click this release produces must not open the card; it fires before this timeout.
+        swallowClick.current = true
+        window.setTimeout(() => (swallowClick.current = false), 0)
         const to = columnAt(e.clientX, e.clientY)
         if (to) dropRef.current(p.id, to)
       }
       end()
     }
+    const cancel = (e: PointerEvent) => pending.current?.pointerId === e.pointerId && end()
     // While a touch drag is on, the page must not scroll under the finger.
     const touchMove = (e: TouchEvent) => pending.current?.active && e.preventDefault()
     const key = (e: KeyboardEvent) => e.key === 'Escape' && pending.current && end()
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
-    window.addEventListener('pointercancel', end)
+    window.addEventListener('pointercancel', cancel)
     window.addEventListener('touchmove', touchMove, { passive: false })
     window.addEventListener('keydown', key)
     return () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
-      window.removeEventListener('pointercancel', end)
+      window.removeEventListener('pointercancel', cancel)
       window.removeEventListener('touchmove', touchMove)
       window.removeEventListener('keydown', key)
       end()
@@ -99,7 +103,7 @@ function useCardDrag(onDrop: (id: string, to: Status) => void) {
       // Buttons, checkboxes and the "Move to" menu keep working as themselves.
       if ((e.target as HTMLElement).closest('button, input, select, textarea, a')) return
       const touch = e.pointerType === 'touch'
-      const p: Pending = { id, x: e.clientX, y: e.clientY, touch, active: false }
+      const p: Pending = { id, pointerId: e.pointerId, x: e.clientX, y: e.clientY, touch, active: false }
       if (touch) p.timer = window.setTimeout(() => pending.current === p && activateRef.current(p.x, p.y), 350)
       pending.current = p
     },

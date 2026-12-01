@@ -76,7 +76,14 @@ export const useFocus = create<FocusState>()(
       park: (thought) => set((s) => ({ parking: [...s.parking, thought].slice(-PARKING_MAX) })),
       reset: () => set({ taskId: null, blockId: null, phase: 'idle', endsAt: null, pausedLeft: null, total: 0, warned: false, finished: null, parking: [] }),
     }),
-    { name: 'adhdial-focus' },
+    {
+      name: 'adhdial-focus',
+      // Lists saved before the cap existed are trimmed when they load.
+      merge: (persisted, current) => {
+        const p = (persisted ?? {}) as Partial<FocusState>
+        return { ...current, ...p, parking: Array.isArray(p.parking) ? p.parking.slice(-PARKING_MAX) : current.parking }
+      },
+    },
   ),
 )
 

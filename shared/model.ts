@@ -215,7 +215,13 @@ export function safeDayStart(h: unknown): number {
  * The browser, the server and the MCP all use this, so they always agree on what "today" is.
  */
 export function logicalDay(d: Date = new Date(), timeZone?: string, startsAt: number = defaultSettings.dayStartsAt): string {
-  return dayKey(new Date(d.getTime() - safeDayStart(startsAt) * 3_600_000), timeZone)
+  // Compare wall-clock hours (not elapsed time), so DST changes don't move the boundary.
+  const hour = timeZone
+    ? Number(new Intl.DateTimeFormat('en-US', { timeZone: safeTimeZone(timeZone), hour: 'numeric', hourCycle: 'h23' }).format(d))
+    : d.getHours()
+  // (some engines print midnight as 24)
+  const key = dayKey(d, timeZone)
+  return hour % 24 < safeDayStart(startsAt) ? addDays(key, -1) : key
 }
 
 export function addDays(key: string, n: number): string {
@@ -531,12 +537,13 @@ export const ops = {
     mapTask(d, a.taskId, (t) => (t.steps.some((s) => s.id === a.id) ? t : { ...t, steps: [...t.steps, { id: a.id, text: a.text, done: false }] })),
   removeStep: (d: Data, a: { taskId: string; stepId: string }): Data =>
     mapTask(d, a.taskId, (t) => ({ ...t, steps: t.steps.filter((s) => s.id !== a.stepId) })),
-  planForToday: (d: Data, a: { id: string; today: string; big?: boolean }): Data => {
+  /** Plan for `today` (or another day, for a time block). `asOf` is the real today when they differ. */
+  planForToday: (d: Data, a: { id: string; today: string; big?: boolean; asOf?: string }): Data => {
     const bigCount = d.tasks.filter((t) => t.plannedFor === a.today && t.big && t.status !== 'done' && t.id !== a.id).length
     const asBig = !!a.big && bigCount < d.settings.bigLimit
     return mapTask(d, a.id, (t) => ({
       // Keeping something from an earlier day counts as carrying it.
-      ...countCarry(t, addDays(a.today, -1)),
+      ...countCarry(t, addDays(a.asOf && a.asOf < a.today ? a.asOf : a.today, -1)),
       plannedFor: a.today,
       big: asBig,
       status: t.status === 'inbox' || t.status === 'someday' ? 'next' : t.status,

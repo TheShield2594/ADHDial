@@ -18,11 +18,12 @@ export function zoned(day: string, time: string, timeZone: string): Date {
   return new Date(t)
 }
 
-export function dayRange(day: string, timeZone: string, days = 1): [Date, Date] {
-  const start = zoned(day, '00:00', timeZone)
+/** From `startsAt` o'clock on `day` to the same hour `days` later: her day, not the calendar's. */
+export function dayRange(day: string, timeZone: string, days = 1, startsAt = 0): [Date, Date] {
+  const at = `${String(startsAt).padStart(2, '0')}:00`
   const [y, m, d] = day.split('-').map(Number)
   const endDay = new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
-  return [start, zoned(endDay, '00:00', timeZone)]
+  return [zoned(day, at, timeZone), zoned(endDay, at, timeZone)]
 }
 
 export function fmtTime(iso: string, timeZone: string) {
