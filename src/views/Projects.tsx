@@ -192,7 +192,7 @@ export function Projects({ id }: { id?: string }) {
 
   return (
     <div className="page">
-      <header className="page-head">
+      <header className="page-head" data-tour="projects">
         <div>
           <p className="eyebrow">The bigger picture</p>
           <h1>Projects</h1>

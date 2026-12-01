@@ -88,7 +88,7 @@ function CheckInCard() {
   const [mood, setMood] = useState<number | null>(null)
   const [intention, setIntention] = useState('')
   return (
-    <section className="card checkin">
+    <section className="card checkin" data-tour="checkin">
       <h2>Quick check-in</h2>
       <p className="muted">No right answers. This just helps ADHDial suggest the right kind of work.</p>
       <div className="field">
@@ -224,7 +224,7 @@ export function Today() {
       {!check ? (
         <CheckInCard />
       ) : (
-        <div className="checked-in">
+        <div className="checked-in" data-tour="checkin">
           <span className={`chip energy-${check.energy}`}>
             {(() => {
               const I = ENERGY[check.energy].Icon
@@ -248,7 +248,7 @@ export function Today() {
 
       <div className="today-grid">
         <div>
-          <section className="section">
+          <section className="section" data-tour="big3">
             <div className="section-head">
               <h2>
                 <Star size={18} className="accent" /> Big {settings.bigLimit}
@@ -278,7 +278,7 @@ export function Today() {
               <Plus size={18} />
               <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add something for today…" />
             </form>
-            <div className="list">
+            <div className="list" data-tour="today-list">
               {rest.map((t) => (
                 <TaskRow key={t.id} task={t} />
               ))}

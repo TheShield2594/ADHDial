@@ -15,6 +15,8 @@ import { Wins } from './views/Wins'
 import { WindDown } from './views/WindDown'
 import { Settings } from './views/Settings'
 import { Auth } from './views/Auth'
+import { Tour } from './components/Tour'
+import { startTour } from './lib/tour'
 
 function Welcome() {
   const syncStatus = useStore((s) => s.syncStatus)
@@ -47,11 +49,15 @@ function Welcome() {
           onSubmit={(e) => {
             e.preventDefault()
             finish(name.trim())
+            startTour()
           }}
         >
-          <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Your first name (optional)" />
+          <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Your first name (optional)" aria-label="Your first name (optional)" />
           <button className="btn btn-primary btn-lg btn-block" type="submit">
-            Let’s go
+            Show me around <span className="welcome-time">about 2 min</span>
+          </button>
+          <button className="btn btn-ghost btn-block" type="button" onClick={() => finish(name.trim())}>
+            I’ll explore on my own
           </button>
         </form>
         <p className="muted small">{syncStatus === 'local' ? 'Everything stays private on this device.' : 'Your data is stored privately in your account on this ADHDial server.'}</p>
@@ -154,6 +160,7 @@ export default function App() {
       <TabBar current={route.view} />
       <TaskDrawer key={openTaskId ?? 'none'} />
       <CommandPalette />
+      <Tour />
     </div>
   )
 }

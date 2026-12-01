@@ -93,7 +93,7 @@ export function Inbox() {
         </div>
       </header>
 
-      <section className="card dump">
+      <section className="card dump" data-tour="dump">
         <textarea
           ref={ref}
           rows={3}

@@ -2316,3 +2316,123 @@ h1 .emoji {
     min-width: 0;
   }
 }
+
+/* ─── guided tour ───
+   One idea per stop, a spotlight on the thing being explained, and the card on the
+   opposite half of the screen so it never covers it. No motion in Calm / reduced-motion. */
+.welcome-time {
+  font-weight: 400;
+  font-size: 0.85em;
+  opacity: 0.85;
+  margin-left: 0.35rem;
+}
+.tour {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  justify-items: center;
+  padding: 1rem;
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+.tour[data-placement='center'] {
+  align-items: center;
+}
+.tour[data-placement='bottom'] {
+  align-items: end;
+}
+.tour[data-placement='top'] {
+  align-items: start;
+}
+.tour-scrim {
+  position: fixed;
+  inset: 0;
+  background: rgb(21 19 31 / 0.4);
+  animation: fade 0.2s;
+}
+.tour-spot {
+  position: fixed;
+  border-radius: var(--r);
+  box-shadow:
+    0 0 0 3px var(--accent),
+    0 0 0 200vmax rgb(21 19 31 / 0.4);
+  pointer-events: none;
+  transition:
+    top 0.3s var(--ease),
+    left 0.3s var(--ease),
+    width 0.3s var(--ease),
+    height 0.3s var(--ease);
+}
+.tour-card {
+  position: relative;
+  width: min(420px, 100%);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 18px;
+  box-shadow: var(--shadow-lg);
+  padding: 1.1rem 1.25rem 1.1rem;
+  display: grid;
+  gap: 0.7rem;
+  animation: rise 0.25s var(--ease);
+}
+.tour-card:focus {
+  outline: none;
+}
+.tour-card h2 {
+  font-size: 1.3rem;
+  margin: 0 0 0.35rem;
+}
+.tour-card p {
+  margin: 0;
+  color: var(--text-2);
+}
+.tour-card .tour-how {
+  margin-top: 0.6rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 0.95rem;
+}
+.tour-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.tour-progress {
+  height: 4px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.tour-progress span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+  transition: width 0.3s var(--ease);
+}
+.tour-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+/* wide screens: tuck the card into the corner, clear of the main column */
+@media (min-width: 1025px) {
+  .tour[data-placement='bottom'],
+  .tour[data-placement='top'] {
+    justify-items: end;
+    padding: 1.5rem;
+  }
+}
+@media (max-width: 780px) {
+  /* clear the phone tab bar */
+  .tour[data-placement='bottom'] {
+    padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  }
+  .tour[data-placement='top'] {
+    padding-top: max(1rem, env(safe-area-inset-top));
+  }
+}

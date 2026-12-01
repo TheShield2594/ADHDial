@@ -207,7 +207,7 @@ export function Notes({ id }: { id?: string }) {
 
   return (
     <div className="page">
-      <header className="page-head">
+      <header className="page-head" data-tour="notes">
         <div>
           <p className="eyebrow">Your second brain</p>
           <h1>Notes</h1>

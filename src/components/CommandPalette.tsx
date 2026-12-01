@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, CornerDownLeft, FileText, Inbox, ListTodo, Search, X } from 'lucide-react'
+import { ArrowRight, Compass, CornerDownLeft, FileText, Inbox, ListTodo, Search, X } from 'lucide-react'
 import { useStore } from '../store'
 import { go, useUI, type View } from '../lib/nav'
+import { startTour } from '../lib/tour'
 
 type Item =
   | { kind: 'capture'; key: string; label: string }
@@ -9,6 +10,7 @@ type Item =
   | { kind: 'task'; key: string; id: string; label: string; sub: string }
   | { kind: 'open-note'; key: string; id: string; label: string }
   | { kind: 'nav'; key: string; view: View; label: string }
+  | { kind: 'tour'; key: string; label: string }
 
 const NAV: { view: View; label: string }[] = [
   { view: 'today', label: 'Go to Today' },
@@ -91,7 +93,9 @@ export function CommandPalette() {
       .slice(0, 4)
       .map((n) => ({ kind: 'open-note' as const, key: `n:${n.id}`, id: n.id, label: n.title || 'Untitled note' }))
     const navHits = NAV.filter((n) => !lq || n.label.toLowerCase().includes(lq)).map((n) => ({ kind: 'nav' as const, key: `v:${n.view}`, ...n }))
-    return [...out, ...taskHits, ...noteHits, ...navHits]
+    const tourLabel = 'Show me around (guided tour)'
+    const tourHit = !lq || [tourLabel, 'help', 'guide', 'how', 'walkthrough'].some((w) => w.toLowerCase().includes(lq))
+    return [...out, ...taskHits, ...noteHits, ...navHits, ...(tourHit ? [{ kind: 'tour' as const, key: 'tour', label: tourLabel }] : [])]
   }, [q, tasks, notes])
 
   const selIndex = Math.max(0, items.findIndex((i) => i.key === selKey))
@@ -134,6 +138,10 @@ export function CommandPalette() {
       case 'nav':
         close()
         go(it.view)
+        return
+      case 'tour':
+        close()
+        startTour()
     }
   }
 
@@ -230,6 +238,11 @@ export function CommandPalette() {
                 {it.kind === 'nav' && (
                   <>
                     <ArrowRight size={16} aria-hidden="true" /> <span>{it.label}</span>
+                  </>
+                )}
+                {it.kind === 'tour' && (
+                  <>
+                    <Compass size={16} aria-hidden="true" /> <span>{it.label}</span>
                   </>
                 )}
                 {sel && <CornerDownLeft size={14} className="enter" aria-hidden="true" />}
