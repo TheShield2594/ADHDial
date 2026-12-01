@@ -240,7 +240,7 @@ export function Notes({ id }: { id?: string }) {
             return (
               <a key={n.id} href={`#/notes/${n.id}`} className="note-card">
                 <h3>
-                  {n.pinned && <Pin size={14} className="coral" />} {n.title || 'Untitled'}
+                  {n.pinned && <Pin size={14} className="accent" />} {n.title || 'Untitled'}
                 </h3>
                 <div className="muted small">
                   {preview.map((l, i) => (

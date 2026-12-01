@@ -75,8 +75,12 @@ export interface FocusLog {
   at: number
 }
 
+export type Scheme = 'ocean' | 'sand' | 'lavender'
+
 export interface Settings {
   theme: 'auto' | 'light' | 'dark'
+  /** Colour mood. Meanings (blue=focus, green=done, red=urgent…) are the same in every scheme. */
+  scheme: Scheme
   calm: boolean
   focusMinutes: number
   breakMinutes: number
@@ -101,10 +105,23 @@ export interface Data {
 
 export type Draft = Partial<Omit<Task, 'id' | 'createdAt'>> & { title: string }
 
-export const PALETTE = ['#FF6B4A', '#7C6CF2', '#2BB673', '#F2A93B', '#3BA7F2', '#E85BA8']
+/** Six muted project colours — enough to tell apart, few enough not to overstimulate. */
+export const PALETTE = ['#5B88B4', '#6E9F82', '#C79E58', '#8B84B6', '#5E9AA0', '#BF7468']
+
+/** Projects created before the calm palette keep working, just quieter. */
+const LEGACY_COLORS: Record<string, string> = {
+  '#FF6B4A': '#BF7468',
+  '#7C6CF2': '#8B84B6',
+  '#2BB673': '#6E9F82',
+  '#F2A93B': '#C79E58',
+  '#3BA7F2': '#5B88B4',
+  '#E85BA8': '#5E9AA0',
+}
+export const projectColor = (c: string) => LEGACY_COLORS[c.toUpperCase()] ?? c
 
 export const defaultSettings: Settings = {
   theme: 'auto',
+  scheme: 'ocean',
   calm: false,
   focusMinutes: 20,
   breakMinutes: 5,

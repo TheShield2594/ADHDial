@@ -170,7 +170,7 @@ export function Connections() {
             <p className="small">
               <span className={`status-dot ${integ?.composio.calendarConnected ? 'on' : ''}`} />
               Your Google Calendar is {integ?.composio.calendarConnected ? 'connected' : 'not connected yet'}
-              {integ?.composio.error && <span className="coral"> — {integ.composio.error}</span>}
+              {integ?.composio.error && <span className="urgent-text"> — {integ.composio.error}</span>}
             </p>
             <div className="row gap wrap">
               {!integ?.composio.calendarConnected && (

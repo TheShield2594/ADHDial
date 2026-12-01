@@ -26,7 +26,7 @@ export function WindDown() {
     return (
       <div className="page center-page">
         <div className="shutdown-done">
-          <Moon size={48} className="coral" />
+          <Moon size={48} className="accent" />
           <h1>Shutdown complete.</h1>
           <p>Everything is captured. Nothing is lost. You’re allowed to stop thinking about work now.</p>
           <button className="btn" onClick={() => go('today')}>

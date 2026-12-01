@@ -4,10 +4,10 @@ import type { Energy } from '../store'
 export function Logo({ size = 28 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
-      <rect width="64" height="64" rx="16" fill="var(--ink)" />
-      <circle cx="32" cy="32" r="19" fill="none" stroke="var(--logo-track)" strokeWidth="6" />
-      <path d="M32 13 A19 19 0 1 1 15.5 41.5" fill="none" stroke="var(--coral)" strokeWidth="6" strokeLinecap="round" />
-      <circle cx="32" cy="32" r="6" fill="var(--paper)" />
+      <rect width="64" height="64" rx="16" fill="var(--logo-tile)" />
+      <circle cx="32" cy="32" r="19" fill="none" stroke="rgb(255 255 255 / 0.18)" strokeWidth="6" />
+      <path d="M32 13 A19 19 0 1 1 15.5 41.5" fill="none" stroke="var(--logo-arc)" strokeWidth="6" strokeLinecap="round" />
+      <circle cx="32" cy="32" r="6" fill="#F3F5F4" />
     </svg>
   )
 }
@@ -87,7 +87,7 @@ export function Ring({ value, size = 22, stroke = 3 }: { value: number; size?: n
         cy={size / 2}
         r={r}
         fill="none"
-        stroke="var(--mint)"
+        stroke="var(--success)"
         strokeWidth={stroke}
         strokeDasharray={c}
         strokeDashoffset={c * (1 - Math.min(1, value))}

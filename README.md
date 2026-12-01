@@ -98,7 +98,7 @@ React 19, TypeScript, Vite, Zustand, lucide icons and vite-plugin-pwa on the fro
 ## Brand
 
 - **Name:** ADHD + *dial*, as in tuning in and turning the noise down.
-- **Mark:** a dial ring, ¾ filled in coral.
-- **Palette:** warm paper `#FBF8F3`, ink `#1E1B2E`, and one loud accent, coral `#FF6B4A`, reserved for "the thing that matters". Violet `#7C6CF2` marks interactive elements and mint `#2BB673` marks done.
+- **Mark:** a dial ring, ¾ filled in sage, on a soft-blue tile.
+- **Colour:** calm by default. Soft blue, sage green and muted neutrals, with no pure black or white and no saturated brights. Five colours carry meaning: blue = focus and actions, green = done, amber = heads-up, red = urgent only, lavender = high effort. There are three schemes (Ocean, Sand, Lavender), each with light and dark versions. See [RESEARCH.md](./RESEARCH.md#colour) and [CLAUDE.md](./CLAUDE.md).
 - **Type:** Bricolage Grotesque for headings and Atkinson Hyperlegible for everything you read.
 - **Voice:** warm, short and shame-free. "Let it go" is a valid option.

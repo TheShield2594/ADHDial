@@ -46,7 +46,7 @@ function BlockTime({ title, minutes, onDone }: { title: string; minutes: number;
           {state === 'done' ? 'Blocked ✓' : state === 'busy' ? 'Adding…' : 'Add to calendar'}
         </button>
       </div>
-      {state !== 'idle' && state !== 'busy' && state !== 'done' && <p className="hint coral">Couldn’t add it: {state}</p>}
+      {state !== 'idle' && state !== 'busy' && state !== 'done' && <p className="hint urgent-text">Couldn’t add it: {state}</p>}
     </section>
   )
 }

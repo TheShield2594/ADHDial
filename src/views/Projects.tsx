@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Archive, ArrowLeft, Plus, Trash2 } from 'lucide-react'
+import { projectColor } from '../../shared/model'
 import { useStore, type Project, type Status, type Task } from '../store'
 import { go } from '../lib/nav'
 import { Empty, Ring } from '../components/bits'
@@ -210,7 +211,7 @@ export function Projects({ id }: { id?: string }) {
             const doing = pt.filter((t) => t.status === 'doing').length
             const next = pt.filter((t) => t.status === 'next' || t.status === 'inbox').length
             return (
-              <a key={p.id} href={`#/projects/${p.id}`} className="project-card" style={{ ['--c' as string]: p.color }}>
+              <a key={p.id} href={`#/projects/${p.id}`} className="project-card" style={{ ['--c' as string]: projectColor(p.color) }}>
                 <div className="row between">
                   <span className="project-emoji">{p.emoji}</span>
                   <Ring value={pt.length ? d / pt.length : 0} size={36} stroke={4} />

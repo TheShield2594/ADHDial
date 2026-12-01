@@ -4,6 +4,12 @@ import { exportState, useStore } from '../store'
 import { Connections } from './Connections'
 import { AccountSection, PeopleSection } from './Account'
 
+const SCHEMES = [
+  { id: 'ocean' as const, name: 'Ocean', hint: 'Soft blue, cool & calm', swatches: ['#F1F3F2', '#5B88B4', '#6E9F82', '#2D3A45'] },
+  { id: 'sand' as const, name: 'Sand', hint: 'Warm paper, slate blue', swatches: ['#F3F0E9', '#5F87A5', '#6E9F82', '#39352F'] },
+  { id: 'lavender' as const, name: 'Lavender', hint: 'Dusty violet, quiet', swatches: ['#F1F3F2', '#7F79B0', '#6E9F82', '#2D3A45'] },
+]
+
 export function Settings() {
   const settings = useStore((s) => s.settings)
   const update = useStore((s) => s.updateSettings)
@@ -36,13 +42,57 @@ export function Settings() {
         </label>
 
         <div className="field">
-          <span>Theme</span>
+          <span>Colour scheme</span>
+          <div className="scheme-row" role="radiogroup" aria-label="Colour scheme">
+            {SCHEMES.map((sc) => (
+              <button
+                key={sc.id}
+                role="radio"
+                aria-checked={settings.scheme === sc.id}
+                className={`scheme ${settings.scheme === sc.id ? 'on' : ''}`}
+                onClick={() => update({ scheme: sc.id })}
+              >
+                <span className="swatches" aria-hidden="true">
+                  {sc.swatches.map((c) => (
+                    <i key={c} style={{ background: c }} />
+                  ))}
+                </span>
+                {sc.name}
+                <small className="muted">{sc.hint}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="field">
+          <span>Brightness</span>
           <div className="seg">
             {(['auto', 'light', 'dark'] as const).map((t) => (
               <button key={t} className={`seg-btn ${settings.theme === t ? 'on' : ''}`} onClick={() => update({ theme: t })}>
-                {t[0].toUpperCase() + t.slice(1)}
+                {{ auto: 'Match device', light: 'Light', dark: 'Dark (less glare)' }[t]}
               </button>
             ))}
+          </div>
+        </div>
+
+        <div className="field">
+          <span>What the colours mean</span>
+          <div className="legend">
+            <span>
+              <i style={{ background: 'var(--accent)' }} /> Blue — focus & actions
+            </span>
+            <span>
+              <i style={{ background: 'var(--success)' }} /> Green — done, low energy
+            </span>
+            <span>
+              <i style={{ background: 'var(--warn)' }} /> Amber — heads-up, medium energy
+            </span>
+            <span>
+              <i style={{ background: 'var(--urgent)' }} /> Red — due / urgent only
+            </span>
+            <span>
+              <i style={{ background: 'var(--effort)' }} /> {settings.scheme === 'lavender' ? 'Blue' : 'Lavender'} — high-energy work
+            </span>
           </div>
         </div>
 

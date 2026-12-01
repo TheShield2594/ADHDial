@@ -252,7 +252,7 @@ export function Today() {
           <section className="section">
             <div className="section-head">
               <h2>
-                <Star size={18} className="coral" /> Big {settings.bigLimit}
+                <Star size={18} className="accent" /> Big {settings.bigLimit}
               </h2>
               <span className="muted small">What actually matters today</span>
             </div>
@@ -335,7 +335,7 @@ export function Today() {
           {check?.energy === 'low' && quickWins.length > 0 && (
             <section className="card">
               <h3>
-                <Sparkles size={16} className="coral" /> Low-battery wins
+                <Sparkles size={16} className="accent" /> Low-battery wins
               </h3>
               <p className="muted small">Small, easy, still counts.</p>
               <div className="list">

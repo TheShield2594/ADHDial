@@ -23,7 +23,17 @@ That idea shapes everything in the app.
 | **Hard to stop work / rumination** | A **Wind Down** shutdown ritual: review what's done, decide on what's left, empty your head, leave a note for tomorrow-you. That note appears on tomorrow's Today screen. | Based on Cal Newport's "shutdown complete" practice. Closing open loops reduces intrusive "did I forget…?" thoughts. |
 | **Body doubling** | A Focus "buddy" that breathes alongside you while the timer runs. | ⚠️ **Thin and mixed evidence.** It's very popular, but controlled studies are few and inconclusive ([arXiv 2025 review + study](https://arxiv.org/abs/2509.12153), [NPR](https://www.npr.org/2024/07/25/nx-s1-4860330/come-study-with-me-how-virtual-buddy-might-help-you-get-things-done)). It's included as a light, optional comfort rather than a core feature. |
 | **Sensory overload** | **Calm mode** (muted colours, no motion, no confetti). Respects the OS *reduced motion* setting. Optional in-browser **brown noise**. | Sensory sensitivity is common. Brown/white noise has mixed but promising evidence for attention in ADHD (the stochastic-resonance hypothesis). |
-| **Readability** | Body text uses **Atkinson Hyperlegible**, a typeface designed by the Braille Institute so that letters are easy to tell apart. Large hit targets, high contrast, and a single accent colour so attention has exactly one place to go. | Accessibility best practice. |
+| **Readability** | Body text uses **Atkinson Hyperlegible**, a typeface designed by the Braille Institute so that letters are easy to tell apart. Hit targets are large. | Accessibility best practice. |
+
+## Colour
+
+| Principle | What ADHDial does |
+|---|---|
+| Cool, desaturated tones (soft blue, sage green, muted neutrals) reduce visual arousal and support sustained focus, while keeping enough contrast that the screen doesn't feel sterile and disengaging. | The default **Ocean** scheme is soft blue and sage on muted grey-green neutrals. **Sand** uses warm paper with slate blue, and **Lavender** uses dusty violet. |
+| Avoid harsh combinations: no stark black-on-white and no saturated brights. | No pure black or white anywhere. Body text is about 10–13:1 contrast, comfortably readable but well short of black-on-white's 21:1. All text still passes WCAG AA (4.5:1). |
+| Colour-coding reduces prioritisation effort by playing to the ADHD brain's sensitivity to novelty, as long as the palette is limited to 3–6 colours. | Five meaning colours, used the same way everywhere: **blue** for focus and actions, **green** for done and low energy, **amber** for heads-up, "soon" and medium energy, **red** for due today or past due, and **lavender** for high-effort work. Project colours come from six muted hues. Settings includes a "What the colours mean" key. |
+| Red can help with detail-oriented work but may increase impulsivity as a dominant colour. Blue promotes calm and creativity. | Red appears only as small "Due today" or "Was due" markers and error messages, never as a background. The focus timer, Big 3 marker and primary buttons are blue. |
+| Dark mode and customisable schemes reduce glare and eye strain for people with visual sensitivity. | Light, dark or match-device, × 3 schemes. Dark mode uses deep blue-slate rather than black, with softened text and deeper buttons to cut glare. **Calm mode** desaturates further and removes all motion and confetti. |
 
 ## Workplace notes
 

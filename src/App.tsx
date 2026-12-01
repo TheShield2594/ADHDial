@@ -60,20 +60,22 @@ function Welcome() {
 }
 
 function useTheme() {
-  const { theme, calm } = useStore((s) => s.settings)
+  const { theme, calm, scheme } = useStore((s) => s.settings)
   useEffect(() => {
     const root = document.documentElement
     const apply = () => {
       const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches)
       root.dataset.theme = dark ? 'dark' : 'light'
       root.dataset.calm = calm ? 'true' : 'false'
-      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#15131F' : '#FBF8F3')
+      root.dataset.scheme = scheme ?? 'ocean'
+      const bg = getComputedStyle(root).getPropertyValue('--bg').trim()
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg || (dark ? '#1A2026' : '#F1F3F2'))
     }
     apply()
     const mq = matchMedia('(prefers-color-scheme: dark)')
     mq.addEventListener('change', apply)
     return () => mq.removeEventListener('change', apply)
-  }, [theme, calm])
+  }, [theme, calm, scheme])
 }
 
 export default function App() {

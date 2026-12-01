@@ -74,7 +74,8 @@ export function celebrate(big = false) {
     spread: big ? 100 : 60,
     startVelocity: big ? 45 : 30,
     origin: { y: 0.7 },
-    colors: ['#FF6B4A', '#7C6CF2', '#2BB673', '#F2A93B'],
+    // the scheme's own (muted) colours, so a celebration never turns into a strobe
+    colors: ['--accent', '--success', '--warn', '--effort'].map((v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim() || '#5B88B4'),
     disableForReducedMotion: true,
   })
 }

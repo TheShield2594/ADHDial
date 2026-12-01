@@ -1,9 +1,10 @@
 import { CalendarPlus, Check, Play, Star, Undo2 } from 'lucide-react'
+import { projectColor } from '../../shared/model'
 import { useStore, type Task } from '../store'
 import { useUI, go } from '../lib/nav'
 import { useFocus } from '../lib/focus'
 import { celebrate } from '../lib/sound'
-import { dayKey, fmtMinutes } from '../lib/util'
+import { addDays, dayKey, fmtMinutes, prettyDay } from '../lib/util'
 import { EnergyChip, Ring } from './bits'
 
 export function Checkbox({ task, big }: { task: Task; big?: boolean }) {
@@ -27,6 +28,14 @@ export function Checkbox({ task, big }: { task: Task; big?: boolean }) {
       <Check size={big ? 18 : 14} strokeWidth={3} />
     </button>
   )
+}
+
+/** Colour-coded deadline: clay red = today or past, amber = tomorrow, neutral = later. */
+function DueChip({ due, today }: { due: string; today: string }) {
+  if (due < today) return <span className="chip due-urgent">⚑ Was due {prettyDay(due)}</span>
+  if (due === today) return <span className="chip due-urgent">⚑ Due today</span>
+  if (due === addDays(today, 1)) return <span className="chip due-soon">⚑ Due tomorrow</span>
+  return <span className="chip">⚑ Due {prettyDay(due)}</span>
 }
 
 export function TaskRow({
@@ -64,10 +73,11 @@ export function TaskRow({
         {!compact && (
           <div className="task-meta">
             {project && !hideProject && (
-              <span className="chip" style={{ ['--c' as string]: project.color }}>
+              <span className="chip" style={{ ['--c' as string]: projectColor(project.color) }}>
                 <span className="dot" /> {project.emoji} {project.name}
               </span>
             )}
+            {task.due && !done && <DueChip due={task.due} today={today} />}
             {task.energy && <EnergyChip energy={task.energy} />}
             {task.estimate != null && <span className="chip">⏱ {fmtMinutes(task.estimate)}</span>}
             {task.steps.length > 0 && (
