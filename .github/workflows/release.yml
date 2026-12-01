@@ -78,5 +78,17 @@ jobs:
 
           Images: \`linux/amd64\`, \`linux/arm64\`.
           NOTES
-          gh release create "$TAG" deploy/portainer-stack.yml docker-compose.yml \
-            --title "ADHDial $TAG" --notes-file notes.md --generate-notes --verify-tag
+          ASSETS=(deploy/portainer-stack.yml docker-compose.yml)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # A release (or draft) already exists for this tag: keep its notes, add ours, attach files, publish.
+            gh release view "$TAG" --json body -q .body > existing.md
+            if ! grep -q '^## Install' existing.md; then
+              { cat notes.md; echo; cat existing.md; } > combined.md
+              gh release edit "$TAG" --notes-file combined.md
+            fi
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$TAG" --title "ADHDial $TAG" --draft=false --latest
+          else
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "ADHDial $TAG" --notes-file notes.md --generate-notes --verify-tag --latest
+          fi
