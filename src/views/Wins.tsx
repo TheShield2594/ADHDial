@@ -4,6 +4,7 @@ import { addDays, dayKey, fmtMinutes, prettyDay } from '../lib/util'
 import { Empty } from '../components/bits'
 import { useNow } from '../lib/now'
 import { TaskRow } from '../components/TaskRow'
+import { PageHelp } from '../components/Tour'
 
 export function Wins() {
   const tasks = useStore((s) => s.tasks)
@@ -48,7 +49,10 @@ export function Wins() {
       <header className="page-head">
         <div>
           <p className="eyebrow">Evidence that you’re doing great</p>
-          <h1>Wins</h1>
+          <div className="title-row">
+            <h1>Wins</h1>
+            <PageHelp view="wins" name="Wins" />
+          </div>
         </div>
       </header>
 

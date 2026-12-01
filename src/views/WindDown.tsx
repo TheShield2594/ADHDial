@@ -4,6 +4,7 @@ import { useStore } from '../store'
 import { go } from '../lib/nav'
 import { celebrate } from '../lib/sound'
 import { dayKey, parseLines } from '../lib/util'
+import { PageHelp } from '../components/Tour'
 
 /**
  * End-of-day shutdown ritual. Closing open loops lowers the "did I forget something?"
@@ -41,7 +42,10 @@ export function WindDown() {
       <header className="page-head">
         <div>
           <p className="eyebrow">Close the loops</p>
-          <h1>Wind Down</h1>
+          <div className="title-row">
+            <h1>Wind Down</h1>
+            <PageHelp view="winddown" name="Wind Down" />
+          </div>
         </div>
       </header>
 

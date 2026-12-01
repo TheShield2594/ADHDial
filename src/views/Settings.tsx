@@ -1,9 +1,11 @@
 import { useRef } from 'react'
-import { Download, Upload } from 'lucide-react'
+import { Compass, Download, Upload } from 'lucide-react'
 import { exportState, useStore } from '../store'
 import { useFocus } from '../lib/focus'
+import { startTour } from '../lib/tour'
 import { Connections } from './Connections'
 import { AccountSection, PeopleSection } from './Account'
+import { PageHelp } from '../components/Tour'
 
 const SCHEMES = [
   { id: 'ocean' as const, name: 'Ocean', hint: 'Soft blue, cool & calm', swatches: ['#F1F3F2', '#5B88B4', '#6E9F82', '#2D3A45'] },
@@ -32,11 +34,14 @@ export function Settings() {
       <header className="page-head">
         <div>
           <p className="eyebrow">Make it yours</p>
-          <h1>Settings</h1>
+          <div className="title-row">
+            <h1>Settings</h1>
+            <PageHelp view="settings" name="Settings" />
+          </div>
         </div>
       </header>
 
-      <section className="card settings">
+      <section className="card settings" data-tour="appearance">
         <label className="field">
           <span>What should we call you?</span>
           <input value={settings.name} onChange={(e) => update({ name: e.target.value })} />
@@ -97,7 +102,7 @@ export function Settings() {
           </div>
         </div>
 
-        <label className="toggle">
+        <label className="toggle" data-tour="calm">
           <input type="checkbox" checked={settings.calm} onChange={(e) => update({ calm: e.target.checked })} />
           <span>
             <b>Calm mode</b>
@@ -185,6 +190,14 @@ export function Settings() {
           }}
         >
           Start fresh
+        </button>
+      </section>
+
+      <section className="card">
+        <h3>Need a refresher?</h3>
+        <p className="muted small">A two-minute walk through each area: what it’s for and how to use it.</p>
+        <button className="btn" onClick={startTour}>
+          <Compass size={16} /> Show me around again
         </button>
       </section>
 

@@ -9,6 +9,7 @@ import { TaskRow } from '../components/TaskRow'
 import { useCalendar, type CalEvent } from '../lib/calendar'
 import { Dialog } from '../components/Dialog'
 import { useNow } from '../lib/now'
+import { PageHelp } from '../components/Tour'
 
 const hm = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 
@@ -88,7 +89,7 @@ function CheckInCard() {
   const [mood, setMood] = useState<number | null>(null)
   const [intention, setIntention] = useState('')
   return (
-    <section className="card checkin">
+    <section className="card checkin" data-tour="checkin">
       <h2>Quick check-in</h2>
       <p className="muted">No right answers. This just helps ADHDial suggest the right kind of work.</p>
       <div className="field">
@@ -216,7 +217,10 @@ export function Today() {
       <header className="page-head">
         <div>
           <p className="eyebrow">{greeting()}{settings.name ? `, ${settings.name}` : ''}</p>
-          <h1>Today</h1>
+          <div className="title-row">
+            <h1>Today</h1>
+            <PageHelp view="today" name="Today" />
+          </div>
         </div>
         <Clock />
       </header>
@@ -224,7 +228,7 @@ export function Today() {
       {!check ? (
         <CheckInCard />
       ) : (
-        <div className="checked-in">
+        <div className="checked-in" data-tour="checkin">
           <span className={`chip energy-${check.energy}`}>
             {(() => {
               const I = ENERGY[check.energy].Icon
@@ -248,7 +252,7 @@ export function Today() {
 
       <div className="today-grid">
         <div>
-          <section className="section">
+          <section className="section" data-tour="big3">
             <div className="section-head">
               <h2>
                 <Star size={18} className="accent" /> Big {settings.bigLimit}
@@ -278,7 +282,7 @@ export function Today() {
               <Plus size={18} />
               <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add something for today…" />
             </form>
-            <div className="list">
+            <div className="list" data-tour="today-list">
               {rest.map((t) => (
                 <TaskRow key={t.id} task={t} />
               ))}
