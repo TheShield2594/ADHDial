@@ -1,16 +1,75 @@
 import { useRef, useState } from 'react'
-import { ArrowRight, CalendarCheck, Cloud, FileText, ListPlus, Trash2, Wand2 } from 'lucide-react'
+import { ArrowRight, CalendarCheck, Cloud, ExternalLink, FileText, ListPlus, Mail, SquareCheck, Trash2, Wand2 } from 'lucide-react'
 import { useStore } from '../store'
 import { parseLines } from '../lib/util'
 import { go } from '../lib/nav'
+import { useExternal, type ExternalItem } from '../lib/external'
+import { externalDraft } from '../../shared/model'
 import { Empty, EnergyPicker } from '../components/bits'
 import { TaskRow } from '../components/TaskRow'
+
+const SHOW = 3
+/** "2026-12-05" → "Dec 5" (parsed as a plain date, so the day never shifts with the timezone). */
+const shortDay = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+
+/** A few things waiting in connected apps. Keeping one is a single tap; nothing arrives uninvited. */
+function FromApps({ items }: { items: ExternalItem[] }) {
+  const { addTask, hideExternal } = useStore()
+  const [all, setAll] = useState(false)
+  if (!items.length) return null
+  const shown = all ? items : items.slice(0, SHOW)
+  return (
+    <section className="section" aria-label="Waiting in your apps">
+      <div className="section-head">
+        <h2>Waiting in your apps</h2>
+        <span className="muted small">Keep what matters. The rest can stay where it is.</span>
+      </div>
+      <ul className="from-apps">
+        {shown.map((i) => (
+          <li key={i.key}>
+            <span className="from-apps-icon" aria-hidden="true">
+              {i.kind === 'mail' ? <Mail size={16} /> : <SquareCheck size={16} />}
+            </span>
+            <div className="from-apps-body">
+              <b>{i.title}</b>
+              <div className="muted small">
+                {[i.appName, i.detail, i.due && `due ${shortDay(i.due)}`].filter(Boolean).join(' · ')}
+                {i.link && (
+                  <>
+                    {' · '}
+                    <a href={i.link} target="_blank" rel="noopener noreferrer">
+                      Open <ExternalLink size={12} aria-hidden="true" />
+                    </a>
+                  </>
+                )}
+              </div>
+            </div>
+            <div className="row gap">
+              <button className="btn btn-sm btn-primary" onClick={() => addTask(externalDraft(i))}>
+                Keep
+              </button>
+              <button className="btn btn-sm btn-ghost" onClick={() => hideExternal(i.key)}>
+                Not for me
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {items.length > SHOW && (
+        <button className="linklike small" onClick={() => setAll(!all)}>
+          {all ? 'Show fewer' : `Show ${items.length - SHOW} more`}
+        </button>
+      )}
+    </section>
+  )
+}
 
 export function Inbox() {
   const tasks = useStore((s) => s.tasks)
   const projects = useStore((s) => s.projects)
   const { addTask, updateTask, deleteTask, planForToday, addNote } = useStore()
   const inbox = tasks.filter((t) => t.status === 'inbox')
+  const external = useExternal()
   const [text, setText] = useState('')
   const [triage, setTriage] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)
@@ -122,6 +181,7 @@ export function Inbox() {
           </div>
         </section>
       )}
+      {!triage && <FromApps items={external} />}
       {inbox.length > 0 && !triage && (
         <p className="muted small center">
           Not everything needs doing. Some things just needed to leave your head. <button className="linklike" onClick={() => go('notes')}>Notes →</button>

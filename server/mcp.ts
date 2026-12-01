@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { addDays, ENERGIES, safeTimeZone, STATUSES, suggestTasks, type Data, type Energy, type Op, type Task } from '../shared/model.ts'
+import { addDays, ENERGIES, externalDraft, freshExternal, safeTimeZone, STATUSES, suggestTasks, type Data, type Energy, type Op, type Task } from '../shared/model.ts'
 import type { DB } from './db.ts'
 import { uid } from './db.ts'
 import type { ComposioHub } from './composio.ts'
@@ -546,7 +546,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
     'calendar_events',
     {
       title: 'Calendar events',
-      description: "Events from their Google Calendar (via Composio) for a day or range. Use to find real free time before suggesting work.",
+      description: "Events from their connected calendars (Google Calendar and/or Outlook, via Composio) for a day or range. Use to find real free time before suggesting work.",
       inputSchema: { date: z.string().optional().describe('YYYY-MM-DD, default today'), days: z.number().int().min(1).max(14).default(1) },
       annotations: { readOnlyHint: true },
     },
@@ -593,6 +593,51 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
       // Same planning op as "today", aimed at the block's day, so the Big 3 limit applies to that day.
       apply({ type: 'planForToday', args: { id: t.id, today: day, big: t.big } })
       return `Blocked ${mins} min for "${t.title}" at ${fmtTime(at.toISOString(), tz())} on ${day}.`
+    }),
+  )
+
+  /* ───────────── connected apps (Composio) ───────────── */
+
+  server.registerTool(
+    'app_items',
+    {
+      title: 'Waiting in their apps',
+      description:
+        "Things waiting in the apps they connected: mail they starred/flagged themselves (Gmail, Outlook) and open tasks (Todoist, Google Tasks, Microsoft To Do). Items already kept as ADHDial tasks or dismissed are left out. Offer a few at a time — don't read out a long list.",
+      annotations: { readOnlyHint: true },
+    },
+    safe(async () => {
+      if (!cal.configured) return { available: false as const, reason: 'Composio not configured' }
+      try {
+        const { items, errors } = await cal.items()
+        return {
+          available: true as const,
+          items: freshExternal(db.data, items).map((i) => ({ key: i.key, app: i.appName, kind: i.kind, title: i.title, detail: i.detail, due: i.due ?? undefined, link: i.link })),
+          problems: errors.length ? errors : undefined,
+        }
+      } catch (e) {
+        return { available: false as const, reason: (e as Error).message }
+      }
+    }),
+  )
+
+  server.registerTool(
+    'keep_app_item',
+    {
+      title: 'Keep an app item',
+      description: 'Bring one item from app_items into their ADHDial brain dump as a task (by its key), or dismiss it so it stops being offered. Only do this when they say so.',
+      inputSchema: { key: z.string().describe('The item key from app_items'), action: z.enum(['keep', 'dismiss']).default('keep') },
+    },
+    safe(async ({ key, action }) => {
+      if (action === 'dismiss') {
+        apply({ type: 'hideExternal', args: { key } })
+        return `Okay, "${key}" won't be offered again.`
+      }
+      const hit = freshExternal(db.data, (await cal.items()).items).find((i) => i.key === key)
+      if (!hit) throw new NotFound(`No waiting item with key "${key}". It may already be in ADHDial.`)
+      const id = uid()
+      apply({ type: 'addTask', args: { id, now: Date.now(), draft: externalDraft(hit) } })
+      return `Added "${hit.title}" to their brain dump (${id}).`
     }),
   )
 

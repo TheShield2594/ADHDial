@@ -5,8 +5,15 @@ import { api, serverInfo } from '../lib/sync'
 import { SyncBadge } from '../components/Sidebar'
 import { CopyButton } from './Account'
 
+interface AppStatus {
+  slug: string
+  name: string
+  pulls: string[]
+  blurb: string
+  connected: boolean
+}
 interface Integrations {
-  composio: { configured: boolean; calendarConnected: boolean; error?: string }
+  composio: { configured: boolean; calendarConnected: boolean; apps?: AppStatus[]; error?: string }
 }
 interface Token {
   id: string
@@ -54,7 +61,48 @@ export function Connections() {
     if (!online) return
     void loadInteg()
     void loadTokens()
+    // Signing in to an app happens in another tab; coming back here should just show it connected.
+    const onFocus = () => void loadInteg()
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
   }, [online])
+
+  const apps = integ?.composio.apps ?? []
+  const [busy, setBusy] = useState('')
+  const toggleApp = async (a: AppStatus) => {
+    if (a.connected && !confirm(`Disconnect ${a.name}? Anything you already kept in ADHDial stays.`)) return
+    setErr('')
+    setBusy(a.slug)
+    try {
+      if (a.connected) await api(`/api/integrations/${a.slug}/disconnect`, { method: 'POST' })
+      else {
+        const r = await api<{ url: string }>(`/api/integrations/${a.slug}/connect`, { method: 'POST' })
+        window.open(r.url, '_blank', 'noopener')
+      }
+      await loadInteg()
+    } catch (e) {
+      setErr((e as Error).message)
+    } finally {
+      setBusy('')
+    }
+  }
+  const appList = (list: AppStatus[]) => (
+    <ul className="people">
+      {list.map((a) => (
+        <li key={a.slug}>
+          <div>
+            <span className={`status-dot ${a.connected ? 'on' : ''}`} />
+            <b>{a.name}</b>
+            <span className="sr-only">{a.connected ? ' (connected)' : ' (not connected)'}</span>
+            <div className="muted small">{a.blurb}</div>
+          </div>
+          <button className={`btn btn-sm ${a.connected ? 'btn-ghost' : ''}`} disabled={busy === a.slug} onClick={() => toggleApp(a)}>
+            {a.connected ? 'Disconnect' : 'Connect'}
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
 
   if (!online)
     return (
@@ -65,7 +113,7 @@ export function Connections() {
         <SyncBadge />
         <p className="muted small">
           This copy of ADHDial is running without its server, so everything stays in this browser. Run the ADHDial server (see the README) for accounts, a real database,
-          syncing across devices, Grok over MCP, and Google Calendar.
+          syncing across devices, Grok over MCP, and your calendar, mail and task apps.
         </p>
       </section>
     )
@@ -168,32 +216,24 @@ export function Connections() {
         </span>
         {!info.composio ? (
           <p className="muted small">
-            Not set up on this server. The admin can add <code>COMPOSIO_API_KEY</code> to the server’s environment to unlock Google Calendar (and 1000+ other apps).
+            Not set up on this server. The admin can add <code>COMPOSIO_API_KEY</code> (a project key starting with <code>ak_</code>, from the Composio developer platform) to the
+            server’s environment to unlock calendars, mail and task apps.
           </p>
         ) : (
           <>
-            <p className="small">
-              <span className={`status-dot ${integ?.composio.calendarConnected ? 'on' : ''}`} />
-              Your Google Calendar is {integ?.composio.calendarConnected ? 'connected' : 'not connected yet'}
-              {integ?.composio.error && <span className="urgent-text"> — {integ.composio.error}</span>}
+            {integ?.composio.error && <p className="form-error">{integ.composio.error}</p>}
+            <p className="muted small">
+              Connect what you already use. Each app asks you to sign in once, in a new tab. ADHDial only reads from them: your events show on Today, and mail you starred or
+              flagged plus open tasks are offered in Brain Dump for you to keep or skip.
             </p>
+            {appList(apps.filter((a) => a.pulls.length > 0))}
+            {apps.some((a) => a.pulls.length === 0) && (
+              <>
+                <p className="app-group">For your assistant only. ADHDial doesn’t read these; Grok can, through the Composio MCP below.</p>
+                {appList(apps.filter((a) => a.pulls.length === 0))}
+              </>
+            )}
             <div className="row gap wrap">
-              {!integ?.composio.calendarConnected && (
-                <button
-                  className="btn btn-primary"
-                  onClick={async () => {
-                    setErr('')
-                    try {
-                      const r = await api<{ url: string }>('/api/integrations/calendar/connect', { method: 'POST' })
-                      window.open(r.url, '_blank', 'noopener')
-                    } catch (e) {
-                      setErr((e as Error).message)
-                    }
-                  }}
-                >
-                  <CalendarDays size={16} /> Connect Google Calendar
-                </button>
-              )}
               <button className="btn" onClick={loadInteg}>
                 <RefreshCw size={15} /> Check again
               </button>

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, renameSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { normalize, ops as OPS, safeTimeZone, type Op } from '../shared/model.ts'
+import { freshExternal, normalize, ops as OPS, safeTimeZone, type Op } from '../shared/model.ts'
 import { DB, secret, type Role, type User } from './db.ts'
 import {
   adminOnly,
@@ -24,7 +24,7 @@ import {
   setSessionCookie,
   verifyPassword,
 } from './auth.ts'
-import { ComposioHub } from './composio.ts'
+import { ComposioHub, isApp } from './composio.ts'
 import { createMcpServer } from './mcp.ts'
 import { dayRange } from './time.ts'
 
@@ -279,15 +279,41 @@ app.get('/api/integrations', auth, async (req, res) => {
   try {
     res.json({ composio: await hub.forUser(req.user!.id).status() })
   } catch (e) {
-    res.json({ composio: { configured: hub.configured, calendarConnected: false, error: (e as Error).message } })
+    res.json({ composio: { configured: hub.configured, calendarConnected: false, apps: [], error: hub.keyProblem ?? (e as Error).message } })
   }
 })
 
-app.post('/api/integrations/calendar/connect', auth, sessionOnly, async (req, res) => {
+// `calendar` is what older cached copies of the app still ask for.
+const appSlug = (v: unknown) => (v === 'calendar' ? 'googlecalendar' : String(v))
+
+app.post('/api/integrations/:app/connect', auth, sessionOnly, async (req, res) => {
+  if (!isApp(appSlug(req.params.app))) return bad(res, 'Unknown app.', 404)
   try {
-    res.json({ url: await hub.forUser(req.user!.id).connectCalendar() })
+    res.json({ url: await hub.forUser(req.user!.id).connect(appSlug(req.params.app)) })
   } catch (e) {
     bad(res, (e as Error).message)
+  }
+})
+
+app.post('/api/integrations/:app/disconnect', auth, sessionOnly, async (req, res) => {
+  if (!isApp(appSlug(req.params.app))) return bad(res, 'Unknown app.', 404)
+  try {
+    await hub.forUser(req.user!.id).disconnect(appSlug(req.params.app))
+    res.json({ ok: true })
+  } catch (e) {
+    bad(res, (e as Error).message)
+  }
+})
+
+/** Flagged mail and open tasks from connected apps, minus anything already kept or dismissed. */
+app.get('/api/external', auth, async (req, res) => {
+  if (!hub.configured) return void res.json({ available: false, items: [], errors: [] })
+  try {
+    const uid = req.user!.id
+    const { items, errors } = await hub.forUser(uid).items()
+    res.json({ available: true, items: freshExternal(db.load(uid).data, items), errors })
+  } catch (e) {
+    res.json({ available: false, items: [], errors: [{ app: 'composio', message: (e as Error).message }] })
   }
 })
 
@@ -389,7 +415,8 @@ const httpServer = app.listen(PORT, HOST, () => {
     console.log('  │  Open the app and create the admin account.  │')
     console.log('  └──────────────────────────────────────────────┘\n')
   }
-  if (!hub.configured) console.log('ℹ️  COMPOSIO_API_KEY not set — calendar features disabled.')
+  if (!hub.configured) console.log('ℹ️  COMPOSIO_API_KEY not set — calendar and app connections disabled.')
+  if (hub.keyProblem) console.log(`⚠️  ${hub.keyProblem}`)
 })
 
 const shutdown = () => {

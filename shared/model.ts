@@ -21,6 +21,28 @@ export interface Step {
   done: boolean
 }
 
+/** Where a task came from when it was pulled in from a connected app (Gmail, Todoist…). */
+export interface TaskSource {
+  app: string
+  id: string
+  link?: string
+}
+
+/** Something waiting in a connected app: a flagged email or an open task. Never stored — only offered. */
+export interface ExternalItem {
+  /** `${app}:${id}` — stable, so "keep" and "not for me" stick */
+  key: string
+  app: string
+  appName: string
+  kind: 'mail' | 'task'
+  id: string
+  title: string
+  /** Sender for mail, list or project for tasks */
+  detail?: string
+  due?: string | null
+  link?: string
+}
+
 export interface Task {
   id: string
   title: string
@@ -41,6 +63,8 @@ export interface Task {
   rolledOver: number
   createdAt: number
   doneAt: number | null
+  /** Set when the task was kept from a connected app, so it is never offered twice */
+  source: TaskSource | null
 }
 
 export interface Project {
@@ -101,6 +125,8 @@ export interface Data {
   shutdowns: Record<string, string>
   settings: Settings
   onboarded: boolean
+  /** Keys of connected-app items the user said "not for me" to */
+  hiddenExternal: string[]
 }
 
 export type Draft = Partial<Omit<Task, 'id' | 'createdAt'>> & { title: string }
@@ -163,6 +189,26 @@ export function addDays(key: string, n: number): string {
   return dt.toISOString().slice(0, 10)
 }
 
+/* ───────────── connected apps ───────────── */
+
+const HIDDEN_EXTERNAL_MAX = 500
+export const externalKey = (s: TaskSource | null | undefined) => (s ? `${s.app}:${s.id}` : '')
+
+/** Connected-app items that are neither already kept as a task nor dismissed. */
+export function freshExternal(d: Pick<Data, 'tasks' | 'hiddenExternal'>, items: ExternalItem[]): ExternalItem[] {
+  const taken = new Set([...(d.hiddenExternal ?? []), ...d.tasks.map((t) => externalKey(t.source)).filter(Boolean)])
+  return items.filter((i) => !taken.has(i.key))
+}
+
+/** The draft that "keep" turns an item into: straight to the inbox, no decisions needed. */
+export const externalDraft = (i: ExternalItem): Draft => ({
+  title: i.kind === 'mail' ? `Reply: ${i.title}` : i.title,
+  status: 'inbox',
+  notes: [i.detail && (i.kind === 'mail' ? `From ${i.detail}` : i.detail), i.link].filter(Boolean).join('\n'),
+  due: i.due ?? null,
+  source: { app: i.app, id: i.id, ...(i.link ? { link: i.link } : {}) },
+})
+
 /* ───────────── factories ───────────── */
 
 export function newTask(id: string, now: number, d: Draft): Task {
@@ -182,6 +228,7 @@ export function newTask(id: string, now: number, d: Draft): Task {
     rolledOver: 0,
     createdAt: now,
     doneAt: null,
+    source: null,
     ...d,
   }
 }
@@ -196,6 +243,7 @@ export function emptyData(): Data {
     shutdowns: {},
     settings: { ...defaultSettings },
     onboarded: false,
+    hiddenExternal: [],
   }
 }
 
@@ -245,8 +293,11 @@ const mapTask = (d: Data, id: string, f: (t: Task) => Task): Data => ({ ...d, ta
 
 export const ops = {
   // "add" ops are idempotent (same id twice = no-op), so a retried sync batch can't duplicate anything.
+  // A draft kept from a connected app is also a no-op if that same email/task is already here.
   addTask: (d: Data, a: { id: string; now: number; draft: Draft }): Data =>
-    d.tasks.some((t) => t.id === a.id) ? d : { ...d, tasks: [newTask(a.id, a.now, a.draft), ...d.tasks] },
+    d.tasks.some((t) => t.id === a.id || (!!a.draft.source && externalKey(t.source) === externalKey(a.draft.source)))
+      ? d
+      : { ...d, tasks: [newTask(a.id, a.now, a.draft), ...d.tasks] },
   updateTask: (d: Data, a: { id: string; patch: Partial<Task> }): Data => {
     // never let a patch change identity
     const { id: _ignore, createdAt: _c, ...patch } = a.patch
@@ -319,6 +370,9 @@ export const ops = {
     return { ...d, settings }
   },
   finishOnboarding: (d: Data, a: { name: string }): Data => ({ ...d, onboarded: true, settings: { ...d.settings, name: a.name } }),
+  /** "Not for me": stop offering this connected-app item. Bounded, so it can't grow forever. */
+  hideExternal: (d: Data, a: { key: string }): Data =>
+    typeof a.key !== 'string' || !a.key || (d.hiddenExternal ?? []).includes(a.key) ? d : { ...d, hiddenExternal: [...(d.hiddenExternal ?? []), a.key].slice(-HIDDEN_EXTERNAL_MAX) },
   importAll: (_d: Data, a: { data: Data }): Data => normalize(a.data),
 }
 
@@ -351,6 +405,9 @@ export function normalize(input: unknown): Data {
       energy: ENERGIES.includes(t.energy as Energy) ? t.energy : null,
       steps: Array.isArray(t.steps) ? t.steps.filter((x) => obj(x) && typeof x.id === 'string' && typeof x.text === 'string').map((x) => ({ id: x.id, text: x.text, done: !!x.done })) : [],
       leftOff: str(t.leftOff),
+      source: obj(t.source) && typeof t.source.app === 'string' && typeof t.source.id === 'string'
+        ? { app: t.source.app, id: t.source.id, ...(typeof t.source.link === 'string' ? { link: t.source.link } : {}) }
+        : null,
       spent: num(t.spent),
       rolledOver: num(t.rolledOver),
     }))
@@ -371,6 +428,7 @@ export function normalize(input: unknown): Data {
     shutdowns: obj(d.shutdowns) ? d.shutdowns : {},
     settings,
     onboarded: d.onboarded ?? true,
+    hiddenExternal: Array.isArray(d.hiddenExternal) ? d.hiddenExternal.filter((k) => typeof k === 'string').slice(-HIDDEN_EXTERNAL_MAX) : [],
   }
 }
 

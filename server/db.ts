@@ -132,6 +132,11 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (user_id, day)
   );
   `,
+  // Connected apps: where a task came from, and which offered items were dismissed.
+  `
+  ALTER TABLE tasks ADD COLUMN source TEXT;
+  ALTER TABLE user_state ADD COLUMN hidden_external TEXT NOT NULL DEFAULT '[]';
+  `,
 ]
 
 /* ───────────── row mapping ───────────── */
@@ -166,6 +171,7 @@ const taskFromRow = (r: Row): Task => ({
   rolledOver: num(r.rolled_over),
   createdAt: num(r.created_at),
   doneAt: numOrNull(r.done_at),
+  source: json<Task['source']>(r.source, null),
 })
 const projectFromRow = (r: Row): Project => ({
   id: str(r.id),
@@ -373,6 +379,7 @@ export class DB {
       shutdowns,
       settings: { ...defaultSettings, ...json<Partial<Settings>>(st.settings, {}) },
       onboarded: !!st.onboarded,
+      hiddenExternal: json<string[]>(st.hidden_external, []),
     }
     const entry = { data, version: num(st.version) }
     this.cache.set(userId, entry)
@@ -405,8 +412,8 @@ export class DB {
   private writeDiff(userId: string, a: Data, b: Data) {
     diff(a.tasks, b.tasks, (t) =>
       this.run(
-        `INSERT OR REPLACE INTO tasks (user_id, id, title, notes, status, project_id, energy, estimate, spent, steps, planned_for, big, due, left_off, rolled_over, created_at, done_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT OR REPLACE INTO tasks (user_id, id, title, notes, status, project_id, energy, estimate, spent, steps, planned_for, big, due, left_off, rolled_over, created_at, done_at, source)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         userId,
         str(t.id),
         str(t.title),
@@ -424,6 +431,7 @@ export class DB {
         num(t.rolledOver),
         num(t.createdAt, Date.now()),
         numOrNull(t.doneAt),
+        t.source ? JSON.stringify(t.source) : null,
       ),
       (id) => this.run('DELETE FROM tasks WHERE user_id = ? AND id = ?', userId, id),
     )
@@ -468,11 +476,12 @@ export class DB {
     )
     if (a.settings !== b.settings || a.onboarded !== b.onboarded)
       this.run('UPDATE user_state SET settings = ?, onboarded = ? WHERE user_id = ?', JSON.stringify(b.settings), b.onboarded ? 1 : 0, userId)
+    if (a.hiddenExternal !== b.hiddenExternal) this.run('UPDATE user_state SET hidden_external = ? WHERE user_id = ?', JSON.stringify(b.hiddenExternal ?? []), userId)
   }
 }
 
 function emptyish(): Data {
-  return { tasks: [], projects: [], notes: [], checkIns: {}, focusLog: [], shutdowns: {}, settings: { ...defaultSettings }, onboarded: false }
+  return { tasks: [], projects: [], notes: [], checkIns: {}, focusLog: [], shutdowns: {}, settings: { ...defaultSettings }, onboarded: false, hiddenExternal: [] }
 }
 
 function diff<T extends { id: string }>(a: T[], b: T[], upsert: (x: T) => void, remove: (id: string) => void) {

@@ -15,7 +15,7 @@ services:
       ADHDIAL_SETUP_CODE: ${ADHDIAL_SETUP_CODE:-}
       # Let anyone with the URL create an account (default: invite-only).
       ALLOW_SIGNUP: ${ALLOW_SIGNUP:-false}
-      # Optional: Composio key for Google Calendar and other apps.
+      # Optional: Composio *project* API key (starts with ak_, not ck_) for calendars, mail and task apps.
       COMPOSIO_API_KEY: ${COMPOSIO_API_KEY:-}
       # Reverse proxy address(es) to trust for client IPs, e.g. 172.17.0.1
       TRUST_PROXY: ${TRUST_PROXY:-loopback}
