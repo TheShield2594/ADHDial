@@ -1,18 +1,23 @@
+import { addDays as addDayKeys, defaultSettings, logicalDay, safeDayStart } from '../../shared/model'
+
 /** 12 hex chars from a CSPRNG. getRandomValues works on plain-HTTP LAN addresses too (randomUUID doesn't). */
 export const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, '0')).join('')
 
-/** Local calendar date as YYYY-MM-DD (not UTC — "today" must mean her today). */
-export function dayKey(d: Date = new Date()): string {
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
+/** The hour her day starts (Settings → "My day starts at"). Kept in step by the store. */
+let dayStart = defaultSettings.dayStartsAt
+export const setDayStart = (h: unknown) => {
+  dayStart = safeDayStart(h)
 }
 
-export function addDays(key: string, n: number): string {
-  const [y, m, d] = key.split('-').map(Number)
-  return dayKey(new Date(y, m - 1, d + n))
+/**
+ * The day `d` belongs to, as YYYY-MM-DD in local time (not UTC — "today" must mean her today).
+ * Hours before her day-start hour still count as the day before, same as on the server.
+ */
+export function dayKey(d: Date = new Date()): string {
+  return logicalDay(d, undefined, dayStart)
 }
+
+export const addDays = addDayKeys
 
 export function prettyDay(key: string): string {
   const today = dayKey()

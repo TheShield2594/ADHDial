@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CalendarDays, Dices, Play, Plus, Sparkles, Star } from 'lucide-react'
-import { useStore, type Energy, type Task } from '../store'
+import { getData, useStore, type Energy, type Task } from '../store'
+import { pickPool } from '../../shared/model'
 import { go, useUI } from '../lib/nav'
 import { useFocus } from '../lib/focus'
 import { addDays, dayKey, fmtMinutes, greeting, pick, clockIn } from '../lib/util'
 import { ENERGY, EnergyPicker, Ring } from '../components/bits'
-import { TaskRow } from '../components/TaskRow'
+import { CarryPrompt, TaskRow } from '../components/TaskRow'
 import { useCalendar, type CalEvent } from '../lib/calendar'
 import { Dialog } from '../components/Dialog'
 import { useNow } from '../lib/now'
@@ -121,25 +122,22 @@ function CheckInCard() {
   )
 }
 
-function Picker({ tasks, energy, onClose }: { tasks: Task[]; energy: Energy | null; onClose: () => void }) {
+/**
+ * "Pick for me": a random one of the few best-ranked tasks, ranked exactly like the assistant's
+ * suggest_next. Today's plan first; when nothing is planned, Up next.
+ */
+function Picker({ today, energy, onClose }: { today: string; energy: Energy | null; onClose: () => void }) {
   const setFocusTask = useFocus((s) => s.setTask)
-  const choose = () => {
-    // Prefer Big 3, then tasks matching current energy, then anything.
-    const pools = [
-      tasks.filter((t) => t.big && (!energy || !t.energy || t.energy === energy)),
-      tasks.filter((t) => energy && t.energy === energy),
-      tasks.filter((t) => energy === 'low' && (t.estimate ?? 99) <= 15),
-      tasks,
-    ]
-    const pool = pools.find((p) => p.length) ?? []
-    return pick(pool)
+  const choose = (not?: string) => {
+    const pool = pickPool(getData(), today, energy)
+    return pick(pool.length > 1 ? pool.filter((t) => t.id !== not) : pool)
   }
-  const [choice, setChoice] = useState<Task | undefined>(choose)
+  const [choice, setChoice] = useState<Task | undefined>(() => choose())
   if (!choice)
     return (
       <Dialog onClose={onClose}>
           <h2>Nothing on deck</h2>
-          <p className="muted">Add something to today first — or enjoy the free time.</p>
+          <p className="muted">Nothing is ready to pick from yet. Add something for today, or enjoy the free time.</p>
           <button className="btn" onClick={onClose}>
             OK
           </button>
@@ -163,7 +161,7 @@ function Picker({ tasks, energy, onClose }: { tasks: Task[]; energy: Energy | nu
           >
             <Play size={16} /> Let’s go
           </button>
-          <button className="btn" onClick={() => setChoice(choose())}>
+          <button className="btn" onClick={() => setChoice(choose(choice.id))}>
             <Dices size={16} /> Another
           </button>
         </div>
@@ -181,6 +179,7 @@ export function Today() {
   const addTask = useStore((s) => s.addTask)
   const planForToday = useStore((s) => s.planForToday)
   const unplan = useStore((s) => s.unplan)
+  const carryForward = useStore((s) => s.carryForward)
   const openTask = useUI((s) => s.openTask)
   const [title, setTitle] = useState('')
   const [picking, setPicking] = useState(false)
@@ -198,6 +197,11 @@ export function Today() {
         .slice(0, 3),
     }
   }, [tasks, today])
+
+  // A plan day that came and went counts as a carry, even if Wind Down was skipped. Once per day.
+  useEffect(() => {
+    for (const t of carried) if (t.carriedFrom !== t.plannedFor) carryForward(t.id)
+  }, [carried, carryForward])
 
   const plannedMin = [...big, ...rest].reduce((a, t) => a + Math.max(0, (t.estimate ?? 0) - t.spent), 0)
   const unestimated = [...big, ...rest].filter((t) => t.estimate == null).length
@@ -317,6 +321,7 @@ export function Today() {
                         Later
                       </button>
                     </div>
+                    <CarryPrompt task={t} today={today} />
                   </div>
                 ))}
               </div>
@@ -371,7 +376,7 @@ export function Today() {
         </aside>
       </div>
 
-      {picking && <Picker tasks={[...big, ...rest]} energy={check?.energy ?? null} onClose={() => setPicking(false)} />}
+      {picking && <Picker today={today} energy={check?.energy ?? null} onClose={() => setPicking(false)} />}
     </div>
   )
 }

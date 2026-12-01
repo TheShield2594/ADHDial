@@ -127,3 +127,102 @@ test('review fixes: started or edited copies survive un-ticking; undo keeps new 
   assert.equal(t.leftOff, 'halfway')
   assert.deepEqual(t.steps.map((x) => [x.id, x.done]), [['s1', false], ['s2', false]])
 })
+
+const { carryCount, logicalDay, pickPool } = await import('../shared/model.ts')
+const { parseOp } = await import('../shared/schema.ts')
+
+test('a carry is counted once per missed plan day, however it is noticed', () => {
+  let d = withTask({ title: 'Taxes', plannedFor: '2026-03-01' })
+  const t = () => d.tasks[0]
+  assert.equal(carryCount(t(), '2026-03-02'), 1, 'a passed plan day shows as a carry before it is stored')
+  d = run(d, { type: 'carryForward', args: { id: 't', today: '2026-03-02' } })
+  assert.equal(t().rolledOver, 1)
+  assert.equal(t().plannedFor, '2026-03-01', 'noticing a carry does not move the plan')
+  const same = run(d, { type: 'carryForward', args: { id: 't', today: '2026-03-03' } })
+  assert.equal(same, d, 'noticing it again (another day, another device) changes nothing')
+  d = run(d, { type: 'planForToday', args: { id: 't', today: '2026-03-04' } })
+  assert.equal(t().rolledOver, 1, 'keeping it for today does not count the same missed day twice')
+  assert.equal(t().plannedFor, '2026-03-04')
+  d = run(d, { type: 'rollOver', args: { id: 't', today: '2026-03-04' } })
+  assert.equal(t().rolledOver, 2, 'Wind Down "Tomorrow" counts the day it was planned for')
+  d = run(d, { type: 'carryForward', args: { id: 't', today: '2026-03-06' } })
+  assert.equal(t().rolledOver, 3)
+  d = run(d, { type: 'planForToday', args: { id: 't', today: '2026-03-06' } })
+  d = run(d, { type: 'planForToday', args: { id: 't', today: '2026-03-06' } })
+  assert.equal(t().rolledOver, 3, 'planning for the same day is not a carry')
+  const fresh = run(withTask({ title: 'New' }), { type: 'planForToday', args: { id: 't', today: '2026-03-06' } })
+  assert.equal(fresh.tasks[0].rolledOver, 0, 'an unplanned task picked for today is not a carry')
+})
+
+test('the day starts at the hour she chooses, the same everywhere', () => {
+  const at = (iso) => new Date(iso)
+  assert.equal(logicalDay(at('2026-03-02T01:30:00Z'), 'UTC', 4), '2026-03-01', '1:30 am is still last night')
+  assert.equal(logicalDay(at('2026-03-02T04:00:00Z'), 'UTC', 4), '2026-03-02')
+  assert.equal(logicalDay(at('2026-03-02T01:30:00Z'), 'UTC', 0), '2026-03-02', 'midnight start = calendar day')
+  assert.equal(logicalDay(at('2026-03-02T06:30:00Z'), 'America/New_York', 4), '2026-03-01', '1:30 am in New York (6:30 UTC) is still last night')
+  assert.equal(logicalDay(at('2026-03-02T09:30:00Z'), 'America/New_York', 4), '2026-03-02', '4:30 am in New York is the new day')
+  assert.equal(logicalDay(at('2026-03-02T08:30:00Z'), 'America/New_York', 5), '2026-03-01', '3:30 am with a 5 am start')
+  const s = run(emptyData(), { type: 'updateSettings', args: { patch: { dayStartsAt: 99 } } }).settings
+  assert.equal(s.dayStartsAt, 12, 'clamped to noon at the latest')
+  assert.equal(normalize({ tasks: [], projects: [], notes: [] }).settings.dayStartsAt, 4)
+})
+
+test('Pick for me ranks like suggest_next and falls back to Up next', () => {
+  const today = '2026-03-02'
+  let d = run(
+    emptyData(),
+    { type: 'addTask', args: { id: 'a', now: 1, draft: { title: 'Up next A', status: 'next' } } },
+    { type: 'addTask', args: { id: 'b', now: 1, draft: { title: 'Inbox', status: 'inbox' } } },
+  )
+  assert.deepEqual(pickPool(d, today, null).map((t) => t.id), ['a'], 'nothing planned: Up next, never the inbox')
+  d = run(d, { type: 'addTask', args: { id: 'c', now: 1, draft: { title: 'Today', status: 'next', plannedFor: today } } })
+  assert.deepEqual(pickPool(d, today, null).map((t) => t.id), ['c'], "today's plan comes first")
+})
+
+test('op arguments are checked before they reach the data', () => {
+  assert.equal(parseOp({ type: 'updateTask', args: { id: 't', patch: { title: 42 } } }).ok, false)
+  assert.equal(parseOp({ type: 'updateTask', args: { id: 't', patch: { steps: null } } }).ok, false)
+  assert.equal(parseOp({ type: 'updateTask', args: { id: 't', patch: { plannedFor: 'tomorrow' } } }).ok, false)
+  assert.equal(parseOp({ type: 'nope', args: {} }).ok, false)
+  assert.equal(parseOp({ type: 'checkIn', args: { day: '2026-03-02', checkIn: { energy: 'low', mood: 9, intention: '' } } }).ok, false)
+  const ok = parseOp({ type: 'updateTask', args: { id: 't', patch: { title: 'Fine', due: null, sneaky: 1 } } })
+  assert.ok(ok.ok)
+  assert.deepEqual(ok.op.args, { id: 't', patch: { title: 'Fine', due: null } }, 'unknown keys are dropped')
+  // Everything the app itself sends is accepted.
+  for (const op of [
+    { type: 'addTask', args: { id: 'x', now: 1, draft: { title: 'T', status: 'next', plannedFor: '2026-03-02' } } },
+    { type: 'updateTask', args: { id: 'x', patch: { repeat: { unit: 'week', every: 2 }, estimate: 15, energy: null } } },
+    { type: 'completeTask', args: { id: 'x', now: 1, today: '2026-03-02', nextId: 'y' } },
+    { type: 'reopenTask', args: { id: 'x', restore: { status: 'next', steps: { s: true }, leftOff: '' } } },
+    { type: 'carryForward', args: { id: 'x', today: '2026-03-02' } },
+    { type: 'updateSettings', args: { patch: { dayStartsAt: 4, timezone: 'Europe/London', scheme: 'sand' } } },
+    { type: 'importAll', args: { data: { tasks: [], projects: [], notes: [] } } },
+    { type: 'restoreTask', args: { task: withTask({ title: 'Back' }).tasks[0] } },
+    { type: 'logFocus', args: { id: 'b', taskId: null, minutes: 20, now: 1 } },
+  ])
+    assert.ok(parseOp(op).ok, op.type)
+})
+
+test('review fixes: DST-safe day start, time blocks, malformed op types', () => {
+  const ny = (iso) => logicalDay(new Date(iso), 'America/New_York', 4)
+  // Spring forward (Mar 8 2026, 2 am → 3 am EDT)
+  assert.equal(ny('2026-03-08T07:59:59.999Z'), '2026-03-07', '3:59:59.999 EDT is still the night before')
+  assert.equal(ny('2026-03-08T08:00:00Z'), '2026-03-08', '4:00 EDT starts the day')
+  assert.equal(ny('2026-03-08T08:30:00Z'), '2026-03-08')
+  // Fall back (Nov 1 2026, 2 am → 1 am EST)
+  assert.equal(ny('2026-11-01T08:30:00Z'), '2026-10-31', '3:30 EST is still the night before')
+  assert.equal(ny('2026-11-01T08:59:59.999Z'), '2026-10-31')
+  assert.equal(ny('2026-11-01T09:00:00Z'), '2026-11-01', '4:00 EST starts the day')
+
+  // Blocking time on a later day doesn't count today's plan as missed.
+  let d = withTask({ title: 'Report', plannedFor: '2026-03-02' })
+  d = run(d, { type: 'planForToday', args: { id: 't', today: '2026-03-05', asOf: '2026-03-02' } })
+  assert.equal(d.tasks[0].rolledOver, 0)
+  assert.equal(d.tasks[0].plannedFor, '2026-03-05')
+
+  const bad = parseOp({ type: { toString: null }, args: {} })
+  assert.equal(bad.ok, false)
+  assert.ok(parseOp({ type: 'addStep', args: { taskId: 't', id: 's', text: 'x' } }).ok)
+  const many = withTask({ title: 'Long', steps: Array.from({ length: 600 }, (_, i) => ({ id: `s${i}`, text: 'x', done: false })) }).tasks[0]
+  assert.ok(parseOp({ type: 'restoreTask', args: { task: many } }).ok, 'Undo restores tasks with any number of steps')
+})

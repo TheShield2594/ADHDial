@@ -1308,6 +1308,22 @@ kbd {
   border-radius: var(--r);
   flex-wrap: wrap;
 }
+.carry-prompt {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-sm);
+  font-size: 0.88rem;
+  cursor: default;
+}
+.carry-prompt p {
+  margin: 0;
+  color: var(--muted);
+}
 .carry .linklike {
   color: var(--text);
   text-decoration: none;
@@ -1836,8 +1852,56 @@ h1 .emoji {
     box-shadow: none;
   }
 }
+.board-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  /* press-and-hold to drag on touch: no callout or text selection */
+  -webkit-touch-callout: none;
+  user-select: none;
+}
 .col-items .dragging {
   opacity: 0.4;
+}
+.card-move {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.card-move select {
+  width: auto;
+  padding: 0.2rem 0.5rem;
+  font-size: 0.8rem;
+}
+/* With a mouse, the menu waits until you're on the card (or tab to it), to keep the board quiet. */
+@media (hover: hover) {
+  .card-move {
+    opacity: 0;
+  }
+  .board-card:hover .card-move,
+  .card-move:focus-within {
+    opacity: 1;
+  }
+}
+.drag-ghost {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  transform: translate(-50%, -120%);
+  max-width: 240px;
+  padding: 0.45rem 0.75rem;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  border: 1.5px solid var(--accent);
+  box-shadow: var(--shadow);
+  font-weight: 700;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .add-card {
   border: 0;
@@ -2267,12 +2331,13 @@ h1 .emoji {
   .clock-time {
     font-size: 1.6rem;
   }
+  /* Columns stack, and each card's "Move to" menu does the moving: no sideways dragging. */
   .board {
-    grid-template-columns: repeat(4, 82vw);
-    scroll-snap-type: x mandatory;
+    grid-template-columns: 1fr;
+    overflow-x: visible;
   }
   .column {
-    scroll-snap-align: start;
+    min-height: 0;
   }
   .drawer {
     width: 100%;

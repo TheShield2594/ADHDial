@@ -3,7 +3,8 @@ import { existsSync, readFileSync, renameSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { freshExternal, normalize, ops as OPS, safeTimeZone, type Op } from '../shared/model.ts'
+import { freshExternal, normalize, safeDayStart, safeTimeZone, type Op } from '../shared/model.ts'
+import { parseOp } from '../shared/schema.ts'
 import { DB, secret, type Role, type User } from './db.ts'
 import {
   adminOnly,
@@ -137,6 +138,9 @@ app.post('/api/auth/register', async (req, res) => {
   const check = (): { error?: string; code?: number; inv?: ReturnType<typeof db.findInvite> } => {
     const inv = typeof invite === 'string' ? db.findInvite(invite, 'invite') : null
     if (!inv && !ALLOW_SIGNUP) return { error: 'You need an invite link to join this ADHDial.', code: 403 }
+    // An invite made out to one email can only be used with that email.
+    if (inv?.email && inv.email.trim().toLowerCase() !== String(email).trim().toLowerCase())
+      return { error: 'This invite was made for a different email address. Use that one, or ask for a new invite.', code: 403 }
     if (db.userWithHash(email)) return { error: 'There’s already an account with that email — try signing in.', code: 409 }
     return { inv }
   }
@@ -245,10 +249,20 @@ app.patch('/api/admin/users/:id', auth, adminOnly, (req, res) => {
   res.json({ user: publicUser(db.userById(u.id)!) })
 })
 
-app.delete('/api/admin/users/:id', auth, adminOnly, (req, res) => {
-  if (String(req.params.id) === req.user!.id) return bad(res, 'You can’t remove your own account here.')
-  if (!db.userById(String(req.params.id))) return bad(res, 'No such user', 404)
-  db.deleteUser(String(req.params.id))
+app.delete('/api/admin/users/:id', auth, adminOnly, async (req, res) => {
+  const id = String(req.params.id)
+  if (id === req.user!.id) return bad(res, 'You can’t remove your own account here.')
+  if (!db.userById(id)) return bad(res, 'No such user', 404)
+  // Their connected apps go first, so no mail or calendar access outlives the account.
+  if (hub.configured) {
+    try {
+      await hub.forUser(id).disconnectAll()
+    } catch (e) {
+      return bad(res, `Couldn’t disconnect their connected apps, so the account was kept. Try again in a moment. (${(e as Error).message})`, 502)
+    }
+  }
+  db.deleteUser(id)
+  hub.forget(id)
   res.json({ ok: true })
 })
 
@@ -262,12 +276,17 @@ app.get('/api/state', auth, (req, res) => {
 
 app.post('/api/ops', auth, (req, res) => {
   const list = req.body?.ops
-  if (!Array.isArray(list) || list.length > 500 || list.some((o) => !o || typeof o.type !== 'string' || !Object.hasOwn(OPS, o.type))) {
-    return bad(res, 'ops must be an array of { type, args }')
+  if (!Array.isArray(list) || list.length > 500) return bad(res, 'ops must be an array of { type, args }')
+  // Every op's arguments are checked before any of them is applied, so the batch is all or nothing.
+  const clean: Op[] = []
+  for (const raw of list) {
+    const r = parseOp(raw)
+    if (!r.ok) return bad(res, r.error)
+    clean.push(r.op as Op)
   }
   try {
-    for (const o of list as Op[]) if (o.type === 'importAll') o.args = { data: normalize(o.args?.data) }
-    res.json(db.apply(req.user!.id, list as Op[]))
+    for (const o of clean) if (o.type === 'importAll') o.args = { data: normalize(o.args?.data) }
+    res.json(db.apply(req.user!.id, clean))
   } catch (e) {
     bad(res, (e as Error).message)
   }
@@ -331,7 +350,7 @@ app.get('/api/calendar', auth, async (req, res) => {
     const uid = req.user!.id
     const day = typeof req.query.date === 'string' ? req.query.date : db.today(uid)
     const tz = safeTimeZone(db.load(uid).data.settings.timezone)
-    const [a, b] = dayRange(day, tz, Math.min(14, Number(req.query.days) || 1))
+    const [a, b] = dayRange(day, tz, Math.min(14, Number(req.query.days) || 1), safeDayStart(db.load(uid).data.settings.dayStartsAt))
     res.json({ available: true, events: await hub.forUser(uid).events(a, b, tz) })
   } catch (e) {
     res.json({ available: false, events: [], error: (e as Error).message })

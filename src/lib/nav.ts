@@ -31,14 +31,17 @@ export function useRoute(): Route {
 /** UI-only state (not persisted): which task drawer / palette is open. */
 interface UI {
   openTaskId: string | null
+  /** Where in the drawer to start: 'steps' jumps straight to adding a tiny step */
+  openAt: 'steps' | null
   paletteOpen: boolean
-  openTask: (id: string | null) => void
+  openTask: (id: string | null, at?: 'steps') => void
   setPalette: (open: boolean) => void
 }
 
 export const useUI = create<UI>((set) => ({
   openTaskId: null,
+  openAt: null,
   paletteOpen: false,
-  openTask: (id) => set({ openTaskId: id }),
+  openTask: (id, at) => set({ openTaskId: id, openAt: at ?? null }),
   setPalette: (open) => set({ paletteOpen: open }),
 }))

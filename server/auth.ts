@@ -121,10 +121,8 @@ export function authenticate(db: DB, opts: { allowQueryKey?: boolean } = {}) {
       req.via = 'token'
       return next()
     }
-    const sid = readCookie(req, COOKIE)
-    const u = sid ? db.sessionUser(sid, SESSION_TTL) : null
-    if (!u) return void res.status(401).json({ error: 'Please sign in' })
     // Cookie-authenticated writes must come from our own pages (CSRF defence on top of SameSite=Lax).
+    // Checked before the session is looked up, because that lookup can extend the session.
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       const origin = req.headers.origin
       let sameHost = true
@@ -137,9 +135,12 @@ export function authenticate(db: DB, opts: { allowQueryKey?: boolean } = {}) {
       }
       if (!sameHost) return void res.status(403).json({ error: 'Cross-site request blocked' })
     }
-    // Keep the browser cookie in step with the server-side sliding expiry.
-    setSessionCookie(req, res, sid!)
-    req.user = u
+    const sid = readCookie(req, COOKIE)
+    const s = sid ? db.sessionUser(sid, SESSION_TTL) : null
+    if (!s) return void res.status(401).json({ error: 'Please sign in' })
+    // Keep the browser cookie in step with the server-side sliding expiry (only when it moved).
+    if (s.renewed) setSessionCookie(req, res, sid!)
+    req.user = s.user
     req.via = 'session'
     next()
   }

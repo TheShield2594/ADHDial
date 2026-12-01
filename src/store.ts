@@ -17,7 +17,7 @@ import {
   type Status,
   type Task,
 } from '../shared/model'
-import { uid } from './lib/util'
+import { setDayStart, uid } from './lib/util'
 
 export type { CheckIn, Draft, Energy, FocusLog, Note, Project, Settings, Status, Step, Task } from '../shared/model'
 
@@ -49,6 +49,8 @@ interface Actions {
   planForToday: (id: string, big?: boolean) => void
   unplan: (id: string) => void
   rollOver: (id: string) => void
+  /** Count a plan day that came and went with this task still open (once per day, idempotent) */
+  carryForward: (id: string) => void
   /** "Not for me": stop offering this item from a connected app */
   hideExternal: (key: string) => void
 
@@ -143,6 +145,7 @@ export const useStore = create<State>()(
         planForToday: (id, big = false) => dispatch({ type: 'planForToday', args: { id, today: today(), big } }),
         unplan: (id) => dispatch({ type: 'unplan', args: { id } }),
         rollOver: (id) => dispatch({ type: 'rollOver', args: { id, today: today() } }),
+        carryForward: (id) => dispatch({ type: 'carryForward', args: { id, today: today() } }),
         hideExternal: (key) => dispatch({ type: 'hideExternal', args: { key } }),
 
         addProject: (project) => {
@@ -178,10 +181,10 @@ export const useStore = create<State>()(
     },
     {
       name: 'adhdial-v1',
-      version: 4,
+      version: 5,
       partialize: (s) => ({ ...pickData(s), pending: s.pending, version: s.version, account: s.account }),
       migrate: (persisted) => {
-        // v1 had no timezone / pending / version — normalize fills the gaps
+        // v1 had no timezone / pending / version, v4 no day-start hour — normalize fills the gaps
         const p = persisted as Partial<State>
         try {
           return { ...normalize(p), pending: p.pending ?? [], version: p.version ?? 0, account: p.account ?? null } as unknown as State
@@ -192,6 +195,12 @@ export const useStore = create<State>()(
     },
   ),
 )
+
+// "Today" follows her own day-start hour everywhere dayKey() is used.
+setDayStart(useStore.getState().settings.dayStartsAt)
+useStore.subscribe((s, prev) => {
+  if (s.settings.dayStartsAt !== prev.settings.dayStartsAt) setDayStart(s.settings.dayStartsAt)
+})
 
 export const getData = (): Data => pickData(useStore.getState())
 

@@ -4,6 +4,9 @@ import { uid } from './util'
 
 export type Phase = 'idle' | 'focus' | 'break'
 
+/** The parking lot only shows the last few; every thought is already saved in Brain Dump. */
+const PARKING_MAX = 5
+
 interface FocusState {
   taskId: string | null
   /** id of the current focus block (stable across tabs and retries) */
@@ -28,7 +31,6 @@ interface FocusState {
   complete: () => void
   ack: () => void
   park: (thought: string) => void
-  clearParking: () => void
   /** Back to a clean, idle state (sign-out, data reset). */
   reset: () => void
 }
@@ -47,7 +49,8 @@ export const useFocus = create<FocusState>()(
       parking: [],
       // A running focus block belongs to the task it started with; switch tasks between blocks.
       setTask: (id) => get().phase !== 'focus' && set({ taskId: id }),
-      start: (phase, minutes) => set({ phase, blockId: phase === 'focus' ? uid() : get().blockId, finished: null, total: minutes * 60_000, endsAt: Date.now() + minutes * 60_000, pausedLeft: null, warned: false }),
+      // A new focus block starts with an empty parking lot: what was parked is already in Brain Dump.
+      start: (phase, minutes) => set({ phase, blockId: phase === 'focus' ? uid() : get().blockId, parking: phase === 'focus' ? [] : get().parking, finished: null, total: minutes * 60_000, endsAt: Date.now() + minutes * 60_000, pausedLeft: null, warned: false }),
       pause: () => {
         const { endsAt } = get()
         if (endsAt) set({ pausedLeft: Math.max(0, endsAt - Date.now()), endsAt: null })
@@ -70,11 +73,17 @@ export const useFocus = create<FocusState>()(
       setWarned: () => set({ warned: true }),
       complete: () => set((s) => ({ finished: s.phase, phase: 'idle', endsAt: null, pausedLeft: null, warned: false })),
       ack: () => set({ finished: null }),
-      park: (thought) => set((s) => ({ parking: [...s.parking, thought] })),
-      clearParking: () => set({ parking: [] }),
+      park: (thought) => set((s) => ({ parking: [...s.parking, thought].slice(-PARKING_MAX) })),
       reset: () => set({ taskId: null, blockId: null, phase: 'idle', endsAt: null, pausedLeft: null, total: 0, warned: false, finished: null, parking: [] }),
     }),
-    { name: 'adhdial-focus' },
+    {
+      name: 'adhdial-focus',
+      // Lists saved before the cap existed are trimmed when they load.
+      merge: (persisted, current) => {
+        const p = (persisted ?? {}) as Partial<FocusState>
+        return { ...current, ...p, parking: Array.isArray(p.parking) ? p.parking.slice(-PARKING_MAX) : current.parking }
+      },
+    },
   ),
 )
 

@@ -73,7 +73,10 @@ export interface Task {
   due: string | null
   /** "Where I left off" breadcrumb so resuming is cheap */
   leftOff: string
+  /** How many times its plan day came and went while it was still open */
   rolledOver: number
+  /** The plan day already counted in `rolledOver`, so one missed day is only ever counted once */
+  carriedFrom: string | null
   createdAt: number
   doneAt: number | null
   /** Set when the task was kept from a connected app, so it is never offered twice */
@@ -129,6 +132,8 @@ export interface Settings {
   name: string
   /** IANA zone, set by the browser, so the server knows what "today" means */
   timezone: string
+  /** Hour (0–12) a new day begins. Before it, it's still "yesterday", so late nights stay in one day. */
+  dayStartsAt: number
 }
 
 export interface Data {
@@ -171,6 +176,7 @@ export const defaultSettings: Settings = {
   wipLimit: 3,
   name: '',
   timezone: 'UTC',
+  dayStartsAt: 4,
 }
 
 /* ───────────── dates ───────────── */
@@ -196,6 +202,26 @@ export function dayKey(d: Date = new Date(), timeZone?: string): string {
   }
   // en-CA formats as YYYY-MM-DD
   return new Intl.DateTimeFormat('en-CA', { timeZone: safeTimeZone(timeZone), year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+}
+
+/** A whole hour from 0 to 12 (the latest a day may start), or the default. */
+export function safeDayStart(h: unknown): number {
+  return typeof h === 'number' && Number.isFinite(h) ? Math.min(12, Math.max(0, Math.round(h))) : defaultSettings.dayStartsAt
+}
+
+/**
+ * The day `d` belongs to for this person: the calendar date, except that the hours before
+ * `startsAt` still count as the day before. A 1 am wind-down is "tonight", not "tomorrow".
+ * The browser, the server and the MCP all use this, so they always agree on what "today" is.
+ */
+export function logicalDay(d: Date = new Date(), timeZone?: string, startsAt: number = defaultSettings.dayStartsAt): string {
+  // Compare wall-clock hours (not elapsed time), so DST changes don't move the boundary.
+  const hour = timeZone
+    ? Number(new Intl.DateTimeFormat('en-US', { timeZone: safeTimeZone(timeZone), hour: 'numeric', hourCycle: 'h23' }).format(d))
+    : d.getHours()
+  // (some engines print midnight as 24)
+  const key = dayKey(d, timeZone)
+  return hour % 24 < safeDayStart(startsAt) ? addDays(key, -1) : key
 }
 
 export function addDays(key: string, n: number): string {
@@ -358,6 +384,7 @@ export function newTask(id: string, now: number, d: Draft): Task {
     due: null,
     leftOff: '',
     rolledOver: 0,
+    carriedFrom: null,
     createdAt: now,
     doneAt: null,
     source: null,
@@ -423,6 +450,23 @@ export function seedData(today: string, idGen: () => string, now = Date.now()): 
 /* ───────────── ops ───────────── */
 
 const mapTask = (d: Data, id: string, f: (t: Task) => Task): Data => ({ ...d, tasks: d.tasks.map((t) => (t.id === id ? f(t) : t)) })
+
+/**
+ * One more carry if the day this task was planned for is `lastPast` or earlier (so it came and
+ * went with the task still open), unless that day was counted already.
+ */
+function countCarry(t: Task, lastPast: string): Task {
+  if (!t.plannedFor || t.plannedFor > lastPast || t.carriedFrom === t.plannedFor || t.status === 'done') return t
+  return { ...t, rolledOver: t.rolledOver + 1, carriedFrom: t.plannedFor }
+}
+
+/** Times carried, including a plan day that has passed but hasn't been counted yet. */
+export function carryCount(t: Task, today: string): number {
+  return countCarry(t, addDays(today, -1)).rolledOver
+}
+
+/** Carried this many times, it's worth a gentle "break it down, park it, or let it go?" */
+export const CARRY_PROMPT_AT = 3
 
 export const ops = {
   // "add" ops are idempotent (same id twice = no-op), so a retried sync batch can't duplicate anything.
@@ -493,19 +537,31 @@ export const ops = {
     mapTask(d, a.taskId, (t) => (t.steps.some((s) => s.id === a.id) ? t : { ...t, steps: [...t.steps, { id: a.id, text: a.text, done: false }] })),
   removeStep: (d: Data, a: { taskId: string; stepId: string }): Data =>
     mapTask(d, a.taskId, (t) => ({ ...t, steps: t.steps.filter((s) => s.id !== a.stepId) })),
-  planForToday: (d: Data, a: { id: string; today: string; big?: boolean }): Data => {
+  /** Plan for `today` (or another day, for a time block). `asOf` is the real today when they differ. */
+  planForToday: (d: Data, a: { id: string; today: string; big?: boolean; asOf?: string }): Data => {
     const bigCount = d.tasks.filter((t) => t.plannedFor === a.today && t.big && t.status !== 'done' && t.id !== a.id).length
     const asBig = !!a.big && bigCount < d.settings.bigLimit
     return mapTask(d, a.id, (t) => ({
-      ...t,
+      // Keeping something from an earlier day counts as carrying it.
+      ...countCarry(t, addDays(a.asOf && a.asOf < a.today ? a.asOf : a.today, -1)),
       plannedFor: a.today,
       big: asBig,
       status: t.status === 'inbox' || t.status === 'someday' ? 'next' : t.status,
     }))
   },
   unplan: (d: Data, a: { id: string }): Data => mapTask(d, a.id, (t) => ({ ...t, plannedFor: null, big: false })),
+  /** "Tomorrow": counts as a carry, unless the day it was planned for was already counted. */
   rollOver: (d: Data, a: { id: string; today: string }): Data =>
-    mapTask(d, a.id, (t) => ({ ...t, plannedFor: addDays(a.today, 1), big: false, rolledOver: t.rolledOver + 1 })),
+    mapTask(d, a.id, (t) => ({ ...countCarry(t, a.today), plannedFor: addDays(a.today, 1), big: false })),
+  /**
+   * A task planned for an earlier day is still open: count that day once, however often this
+   * runs and on however many devices. Its plan stays put, so "Came along from before" still asks.
+   */
+  carryForward: (d: Data, a: { id: string; today: string }): Data => {
+    const t = d.tasks.find((x) => x.id === a.id)
+    const counted = t && countCarry(t, addDays(a.today, -1))
+    return !t || counted === t ? d : mapTask(d, a.id, () => counted!)
+  },
 
   addProject: (d: Data, a: { id: string; now: number; project: Partial<Project> & { name: string } }): Data =>
     d.projects.some((p) => p.id === a.id) ? d : {
@@ -557,6 +613,7 @@ export const ops = {
   updateSettings: (d: Data, a: { patch: Partial<Settings> }): Data => {
     const settings = { ...d.settings, ...a.patch }
     settings.timezone = safeTimeZone(settings.timezone)
+    settings.dayStartsAt = safeDayStart(settings.dayStartsAt)
     return { ...d, settings }
   },
   finishOnboarding: (d: Data, a: { name: string }): Data => ({ ...d, onboarded: true, settings: { ...d.settings, name: a.name } }),
@@ -632,6 +689,7 @@ export function normalizeTask(t: Task, now = Date.now()): Task {
       : null,
     spent: num(t.spent),
     rolledOver: num(t.rolledOver),
+    carriedFrom: typeof t.carriedFrom === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.carriedFrom) ? t.carriedFrom : null,
     repeat: safeRepeat(t.repeat),
   })
 }
@@ -654,6 +712,7 @@ export function normalize(input: unknown): Data {
     .map((n) => ({ id: n.id, title: str(n.title), body: str(n.body), pinned: !!n.pinned, createdAt: num(n.createdAt, now), updatedAt: num(n.updatedAt, now) }))
   const settings = { ...defaultSettings, ...(obj(d.settings) ? d.settings : {}) }
   settings.timezone = safeTimeZone(settings.timezone)
+  settings.dayStartsAt = safeDayStart(settings.dayStartsAt)
   return {
     tasks,
     projects,
@@ -682,4 +741,14 @@ export function suggestTasks(d: Data, today: string, energy: Energy | null, minu
     (t.due && t.due <= addDays(today, 1) ? 3 : 0) -
     (energy === 'low' && t.energy === 'high' ? 3 : 0)
   return open.filter(fits).sort((a, b) => score(b) - score(a))
+}
+
+/**
+ * The few tasks "Pick for me" chooses between: the best-ranked of today's plan, or of Up next
+ * when nothing is planned for today. Same ranking as the assistant's suggest_next.
+ */
+export function pickPool(d: Data, today: string, energy: Energy | null, size = 3): Task[] {
+  const ranked = suggestTasks(d, today, energy)
+  const planned = ranked.filter((t) => t.plannedFor === today)
+  return (planned.length ? planned : ranked).slice(0, size)
 }

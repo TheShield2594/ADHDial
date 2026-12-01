@@ -1,9 +1,9 @@
-import { CalendarPlus, Check, Play, Repeat as RepeatIcon, Star, Undo2 } from 'lucide-react'
-import { projectColor, repeatLabel } from '../../shared/model'
+import { CalendarPlus, Check, ListChecks, Moon, Play, Repeat as RepeatIcon, Star, Trash2, Undo2 } from 'lucide-react'
+import { CARRY_PROMPT_AT, carryCount, projectColor, repeatLabel } from '../../shared/model'
 import { useStore, type Task } from '../store'
 import { useUI, go } from '../lib/nav'
 import { useFocus } from '../lib/focus'
-import { completeTask } from '../lib/undo'
+import { completeTask, letGoTask, parkSomeday } from '../lib/undo'
 import { addDays, dayKey, fmtMinutes, prettyDay } from '../lib/util'
 import { EnergyChip, Ring } from './bits'
 
@@ -23,6 +23,34 @@ export function Checkbox({ task, big }: { task: Task; big?: boolean }) {
     >
       <Check size={big ? 18 : 14} strokeWidth={3} />
     </button>
+  )
+}
+
+/**
+ * A task that keeps coming along gets a gentle nudge, never a verdict: make it smaller,
+ * park it, or let it go. Shown inline (not a tooltip), so it works on touch screens too.
+ */
+export function CarryPrompt({ task, today }: { task: Task; today: string }) {
+  const openTask = useUI((s) => s.openTask)
+  const n = carryCount(task, today)
+  if (task.status === 'done' || n < CARRY_PROMPT_AT) return null
+  return (
+    <div className="carry-prompt" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      <p>
+        🔁 This one has come along {n} times. That usually means it’s too big, or not right for now. Either is fine.
+      </p>
+      <div className="row gap wrap">
+        <button type="button" className="btn btn-sm" onClick={() => openTask(task.id, 'steps')}>
+          <ListChecks size={14} /> Break it down
+        </button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => parkSomeday(task.id)}>
+          <Moon size={14} /> Someday
+        </button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => letGoTask(task.id)}>
+          <Trash2 size={14} /> Let it go
+        </button>
+      </div>
+    </div>
   )
 }
 
@@ -94,13 +122,9 @@ export function TaskRow({
               </span>
             )}
             {task.leftOff && !done && <span className="chip chip-soft">📍 left off: {task.leftOff}</span>}
-            {task.rolledOver >= 3 && !done && (
-              <span className="chip chip-soft" title="This keeps sliding — maybe break it down, delegate, or let it go?">
-                🔁 carried {task.rolledOver}×
-              </span>
-            )}
           </div>
         )}
+        {!compact && <CarryPrompt task={task} today={today} />}
       </div>
       {!done && (
         <div className="task-actions" onClick={(e) => e.stopPropagation()}>
