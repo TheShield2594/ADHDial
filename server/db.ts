@@ -454,6 +454,8 @@ export class DB {
   pushUsers = () => this.all('SELECT DISTINCT user_id FROM push_subscriptions').map((r) => str(r.user_id))
   /** True the first time this reminder is claimed, so each one is sent once (even across restarts). */
   claimReminder = (userId: string, key: string) => this.run('INSERT OR IGNORE INTO reminders_sent (user_id, key, at) VALUES (?,?,?)', userId, key, Date.now()).changes > 0
+  /** Give a claim back when nothing was delivered, so a later tick can try again. */
+  releaseReminder = (userId: string, key: string) => this.run('DELETE FROM reminders_sent WHERE user_id = ? AND key = ?', userId, key)
   pruneReminders = (before: number) => this.run('DELETE FROM reminders_sent WHERE at < ?', before)
 
   /* ── per-user data ── */

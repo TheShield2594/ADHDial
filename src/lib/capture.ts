@@ -13,6 +13,8 @@ const KEY = 'adhdial-shared'
 export type Launch = 'dump' | 'focus' | null
 
 let launch: Launch = null
+/** Shares kept for this page when the device won't let us store them */
+let unsaved: Draft[] = []
 
 const read = (): Draft[] => {
   try {
@@ -22,12 +24,14 @@ const read = (): Draft[] => {
     return []
   }
 }
-const write = (list: Draft[]) => {
+/** True when stored. */
+const write = (list: Draft[]): boolean => {
   try {
     if (list.length) localStorage.setItem(KEY, JSON.stringify(list.slice(-50)))
     else localStorage.removeItem(KEY)
+    return true
   } catch {
-    /* storage unavailable: nothing more we can do */
+    return false
   }
 }
 
@@ -37,7 +41,8 @@ export function readLaunch() {
   const q = u.searchParams
   if (u.pathname === '/share') {
     const d = sharedDraft({ title: q.get('title'), text: q.get('text'), url: q.get('url') })
-    if (d) write([...read(), d])
+    // Can't store it (private mode, full storage)? Keep it for this page, so it's still added.
+    if (d && !write([...read(), d])) unsaved = [...unsaved, d]
     history.replaceState(null, '', '/#/inbox')
     return
   }
@@ -57,7 +62,8 @@ export function takeLaunch(): Launch {
 
 /** Shared things waiting to go into the brain dump (taken once). */
 export function takeShared(): Draft[] {
-  const list = read()
+  const list = [...read(), ...unsaved]
+  unsaved = []
   write([])
   return list
 }

@@ -293,6 +293,12 @@ app.post('/api/ops', auth, (req, res) => {
   }
   try {
     for (const o of clean) if (o.type === 'importAll') o.args = { data: normalize(o.args?.data) }
+    // The 30-day window is the server's promise, so its clock decides it, never a device's.
+    const now = Date.now()
+    for (const o of clean) {
+      if ((o.type === 'deleteTask' || o.type === 'deleteNote') && typeof o.args.now === 'number') o.args = { ...o.args, now }
+      if (o.type === 'purgeTrash' && typeof o.args.before === 'number') o.args = { ...o.args, before: Math.min(o.args.before, now - TRASH_MS) }
+    }
     res.json(db.apply(req.user!.id, clean))
   } catch (e) {
     bad(res, (e as Error).message)
@@ -301,25 +307,12 @@ app.post('/api/ops', auth, (req, res) => {
 
 /* ───────────── reminders (Web Push) ───────────── */
 
-/** Push services are public hosts; never let a subscription point the server at its own network. */
-const publicHost = (endpoint: string) => {
-  try {
-    const h = new URL(endpoint).hostname.replace(/^\[|\]$/g, '').toLowerCase()
-    if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal') || !h.includes('.')) return false
-    if (/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(':')) return false // IP literals: push services use names
-    return true
-  } catch {
-    return false
-  }
-}
-
 const pushSub = (x: unknown) => {
   const s = x as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null
   const ok =
     !!s &&
     typeof s.endpoint === 'string' &&
     s.endpoint.startsWith('https://') &&
-    publicHost(s.endpoint) &&
     s.endpoint.length < 2000 &&
     typeof s.keys?.p256dh === 'string' &&
     typeof s.keys?.auth === 'string' &&
@@ -333,9 +326,11 @@ app.get('/api/push', auth, sessionOnly, (req, res) => {
   const endpoint = typeof req.query.endpoint === 'string' ? req.query.endpoint : ''
   res.json({ publicKey: push.publicKey, subscribed: !!endpoint && db.hasPushSub(req.user!.id, endpoint) })
 })
-app.post('/api/push/subscribe', auth, sessionOnly, (req, res) => {
+app.post('/api/push/subscribe', auth, sessionOnly, async (req, res) => {
   const s = pushSub(req.body?.subscription)
   if (!s) return bad(res, 'That doesn’t look like a push subscription.')
+  // Push services are public hosts; never let a subscription point the server at its own network.
+  if (!(await push.allowed(s.endpoint))) return bad(res, 'That push address isn’t a public push service.')
   db.addPushSub(req.user!.id, s, req.headers['user-agent'] ?? '')
   res.json({ ok: true })
 })

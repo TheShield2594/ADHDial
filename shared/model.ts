@@ -157,8 +157,13 @@ export interface FocusTimer {
   runStart: number | null
   /** The last moment a focus block was running, to tell a short gap from a real break */
   lastFocusAt: number | null
+  /**
+   * The last phase that ran out, and when. The server sends its "block done" reminder from this
+   * too, so a device finishing the block first doesn't keep the reminder from the others.
+   */
+  ended: { phase: 'focus' | 'break'; at: number } | null
 }
-export const idleFocus: FocusTimer = { phase: 'idle', taskId: null, blockId: null, endsAt: null, pausedLeft: null, total: 0, runStart: null, lastFocusAt: null }
+export const idleFocus: FocusTimer = { phase: 'idle', taskId: null, blockId: null, endsAt: null, pausedLeft: null, total: 0, runStart: null, lastFocusAt: null, ended: null }
 /** Focus blocks with gaps shorter than this between them (a quick break, a pause) count as one run. */
 export const RUN_GAP_MS = 10 * 60_000
 
@@ -583,8 +588,10 @@ export function sharedDraft(input: { title?: string | null; text?: string | null
   const head = title || lines[0] || url
   if (!head) return null
   const rest = title ? lines : lines.slice(1)
-  const notes = [...rest, url && url !== head ? url : ''].filter(Boolean).join('\n')
-  return { title: head.length > 300 ? `${head.slice(0, 298)}…` : head, status: 'inbox', notes }
+  // A long title is shortened, so the whole of it is kept in the notes: nothing shared is lost.
+  const clipped = head.length > 300
+  const notes = [...(clipped ? [head] : []), ...rest, url && url !== head ? url : ''].filter(Boolean).join('\n')
+  return { title: clipped ? `${head.slice(0, 298)}…` : head, status: 'inbox', notes }
 }
 
 /* ───────────── factories ───────────── */
@@ -756,7 +763,10 @@ export const ops = {
   restoreTask: (d: Data, a: { task: Task }): Data => {
     if (!a.task || typeof a.task.id !== 'string' || d.tasks.some((t) => t.id === a.task.id)) return d
     const trash = trashOf(d)
-    return { ...d, tasks: [normalizeTask(strip(a.task)), ...d.tasks], trash: { ...trash, tasks: trash.tasks.filter((x) => x.id !== a.task.id) } }
+    // Its project may have gone while it was away: then it comes back without one.
+    const t = normalizeTask(strip(a.task))
+    const task = t.projectId && !d.projects.some((p) => p.id === t.projectId) ? { ...t, projectId: null } : t
+    return { ...d, tasks: [task, ...d.tasks], trash: { ...trash, tasks: trash.tasks.filter((x) => x.id !== a.task.id) } }
   },
   /** Back from Recently let go, as it was when it was let go. */
   undeleteTask: (d: Data, a: { id: string }): Data => {
@@ -993,7 +1003,9 @@ export const ops = {
   stopFocus: (d: Data, a: { now: number }): Data => {
     const f = d.focus ?? idleFocus
     if (f.phase === 'idle') return d
-    return { ...d, focus: { ...f, phase: 'idle', endsAt: null, pausedLeft: null, total: 0, ...(f.phase === 'focus' && f.endsAt != null ? { lastFocusAt: a.now } : {}) } }
+    // Stopped after it had already run out: the focus ended when the time did.
+    const last = f.endsAt != null ? Math.min(a.now, f.endsAt) : null
+    return { ...d, focus: { ...f, phase: 'idle', endsAt: null, pausedLeft: null, total: 0, ...(f.phase === 'focus' && last != null ? { lastFocusAt: last } : {}) } }
   },
   /**
    * The time ran out. `endsAt` names the phase that ended, so a block that was extended or
@@ -1002,7 +1014,11 @@ export const ops = {
   finishFocus: (d: Data, a: { endsAt: number; now: number }): Data => {
     const f = d.focus ?? idleFocus
     if (f.phase === 'idle' || f.endsAt !== a.endsAt) return d
-    return { ...d, focus: { ...f, phase: 'idle', endsAt: null, pausedLeft: null, total: 0, ...(f.phase === 'focus' ? { lastFocusAt: a.now } : {}) } }
+    // The block ended when its time ran out, however late a device noticed.
+    return {
+      ...d,
+      focus: { ...f, phase: 'idle', endsAt: null, pausedLeft: null, total: 0, ended: { phase: f.phase, at: a.endsAt }, ...(f.phase === 'focus' ? { lastFocusAt: a.endsAt } : {}) },
+    }
   },
   /** A running focus block belongs to the task it started with; switch tasks between blocks. */
   setFocusTask: (d: Data, a: { taskId: string | null }): Data => {
@@ -1143,7 +1159,7 @@ export function cleanFocus(x: unknown): FocusTimer {
   const endsAt = n(f.endsAt)
   const pausedLeft = n(f.pausedLeft)
   // Running means either an end time or time left while paused.
-  if (phase !== 'idle' && endsAt == null && pausedLeft == null) return { ...idleFocus, taskId: s(f.taskId) }
+  if (phase !== 'idle' && endsAt == null && pausedLeft == null) return { ...idleFocus, taskId: s(f.taskId), ended: cleanEnded(f.ended) }
   return {
     phase,
     taskId: s(f.taskId),
@@ -1153,7 +1169,13 @@ export function cleanFocus(x: unknown): FocusTimer {
     total: phase === 'idle' ? 0 : Math.max(0, n(f.total) ?? 0),
     runStart: n(f.runStart),
     lastFocusAt: n(f.lastFocusAt),
+    ended: cleanEnded(f.ended),
   }
+}
+
+function cleanEnded(x: unknown): FocusTimer['ended'] {
+  const e = x as { phase?: unknown; at?: unknown } | null
+  return e && (e.phase === 'focus' || e.phase === 'break') && typeof e.at === 'number' && Number.isFinite(e.at) ? { phase: e.phase, at: e.at } : null
 }
 
 /** Her own order: lower `order` first, then newest. Use it for any list she can rearrange. */

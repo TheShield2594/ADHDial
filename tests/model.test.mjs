@@ -399,6 +399,9 @@ test('let go: kept in Recently let go for 30 days, restorable, never re-added', 
   assert.deepEqual(back.notes, d0.notes)
   assert.equal(back.trash.tasks.length + back.trash.notes.length, 0)
 
+  const withProject = run(emptyData(), { type: 'addProject', args: { id: 'p', now: 1, project: { name: 'Home' } } }, { type: 'addTask', args: { id: 'pt', now: 1, draft: { title: 'In it', projectId: 'p' } } })
+  const orphan = run(withProject, { type: 'deleteTask', args: { id: 'pt', now: 5 } }, { type: 'deleteProject', args: { id: 'p' } }, { type: 'undeleteTask', args: { id: 'pt' } })
+  assert.equal(orphan.tasks[0].projectId, null, 'its project went while it was away: back without one')
   const undo = run(gone, { type: 'restoreTask', args: { task: d0.tasks[0] } })
   assert.equal(undo.trash.tasks.length, 0, 'Undo takes it out of the trash too')
 
@@ -436,6 +439,11 @@ test('focus timer: shared ops agree on every device', () => {
   assert.equal(run(d, { type: 'finishFocus', args: { endsAt: T + 21 * M, now: T + 21 * M } }), d, 'an end time that was extended since is not a finish')
   const done = run(d, { type: 'finishFocus', args: { endsAt: T + 26 * M, now: T + 26 * M } })
   assert.equal(done.focus.phase, 'idle')
+  assert.deepEqual(done.focus.ended, { phase: 'focus', at: T + 26 * M }, 'remembers what ended, for the other devices')
+  const late = run(d, { type: 'finishFocus', args: { endsAt: T + 26 * M, now: T + 300 * M } })
+  assert.equal(late.focus.lastFocusAt, T + 26 * M, 'noticed hours later, it still ended when its time ran out')
+  assert.equal(run(late, { type: 'startFocus', args: { phase: 'focus', minutes: 10, now: T + 302 * M, blockId: 'bL' } }).focus.runStart, T + 302 * M, 'so a block much later starts a new run')
+  assert.equal(run(d, { type: 'stopFocus', args: { now: T + 300 * M } }).focus.lastFocusAt, T + 26 * M, 'stopped after it ran out: same')
   assert.equal(done.focus.taskId, 't', 'the task stays chosen for the next block')
   assert.equal(run(done, { type: 'finishFocus', args: { endsAt: T + 26 * M, now: T + 26 * M } }), done, 'two devices finishing is one finish')
 
@@ -457,4 +465,8 @@ test('shared from another app: straight into the brain dump, link kept in the no
   assert.deepEqual(sharedDraft({ text: 'https://ex.com/c' }), { title: 'https://ex.com/c', status: 'inbox', notes: '' }, 'just a link is its own title')
   assert.deepEqual(sharedDraft({ text: 'Milk\nEggs' }), { title: 'Milk', status: 'inbox', notes: 'Eggs' })
   assert.equal(sharedDraft({ title: ' ', text: '' }), null, 'nothing shared, nothing added')
+  const long = 'word '.repeat(200).trim()
+  const d = sharedDraft({ text: long })
+  assert.ok(d.title.length <= 300 && d.title.endsWith('…'))
+  assert.equal(d.notes, long, 'a shortened title keeps the whole text in the notes')
 })

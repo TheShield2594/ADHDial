@@ -99,13 +99,18 @@ function useTheme() {
  * Things that came in from outside (the share sheet, a home-screen shortcut) are handled once
  * the app is ready for them: signed in, data loaded, past the welcome screen.
  */
-function useOutsideCapture(ready: boolean) {
+function useOutsideCapture(ready: boolean, signedIn: boolean) {
+  // Shares wait until the server has said who's signed in (or there's no server), because an
+  // expired session clears everything on this device, and a share must never go with it.
   useEffect(() => {
-    if (!ready) return
+    if (!ready || !signedIn) return
     const shared = takeShared()
     for (const d of shared) useStore.getState().addTask(d)
     if (shared.length === 1) toast(`Saved to Brain Dump: “${shared[0].title.length > 40 ? `${shared[0].title.slice(0, 38)}…` : shared[0].title}”`)
     else if (shared.length > 1) toast(`${shared.length} things saved to Brain Dump`)
+  }, [ready, signedIn])
+  useEffect(() => {
+    if (!ready) return
     const launch = takeLaunch()
     if (launch === 'dump') useUI.getState().setPalette(true)
     if (launch === 'focus') {
@@ -128,7 +133,7 @@ export default function App() {
   useFocusEngine()
   useChimes()
   const syncReady = useSyncReady((s) => s.ready)
-  useOutsideCapture(syncReady && onboarded && syncStatus !== 'signedout' && syncStatus !== 'connecting')
+  useOutsideCapture(syncReady && onboarded && syncStatus !== 'signedout' && syncStatus !== 'connecting', syncStatus === 'synced' || syncStatus === 'saving' || syncStatus === 'local')
 
   useEffect(() => {
     window.scrollTo(0, 0)

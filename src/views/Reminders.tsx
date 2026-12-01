@@ -58,7 +58,7 @@ export function RemindersSection() {
       <h3 id="reminders-title">
         <Bell size={16} /> Reminders
       </h3>
-      <p className="muted small">Gentle cues at the moment they help, even when ADHDial is closed. Only the ones you pick, and never during quiet hours.</p>
+      <p className="muted small">Gentle cues at the moment they help, even when ADHDial is closed. Only the ones you pick, and scheduled ones wait out your quiet hours.</p>
 
       <div className="row gap wrap">
         {support === 'ios-install' ? (

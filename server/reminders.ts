@@ -28,19 +28,22 @@ export function dueReminders(d: Data, now: Date): Reminder[] {
   const out: Reminder[] = []
   const t = now.getTime()
 
+  // A phase that has run out: still running on the server's copy, or already finished by a device.
   const f = d.focus
-  if (s.remindFocus && f && f.phase !== 'idle' && f.endsAt != null && f.endsAt <= t && t - f.endsAt < STALE_MS) {
+  const ended =
+    f && f.phase !== 'idle' && f.endsAt != null && f.endsAt <= t ? { phase: f.phase, at: f.endsAt } : f?.phase === 'idle' && f.ended ? f.ended : null
+  if (s.remindFocus && ended && ended.at <= t && t - ended.at < STALE_MS) {
     const task = f.taskId ? d.tasks.find((x) => x.id === f.taskId) : undefined
     out.push(
-      f.phase === 'focus'
+      ended.phase === 'focus'
         ? {
-            key: `focus:${f.endsAt}`,
+            key: `focus:${ended.at}`,
             title: 'Focus block done 🎉',
             body: task ? `You gave “${short(task.title)}” your attention. Come back when you’re ready.` : 'Come back to ADHDial when you’re ready.',
             tag: 'adhdial-focus',
             hash: '#/focus',
           }
-        : { key: `focus:${f.endsAt}`, title: 'Break’s over', body: 'Ready to dial back in?', tag: 'adhdial-focus', hash: '#/focus' },
+        : { key: `focus:${ended.at}`, title: 'Break’s over', body: 'Ready to dial back in?', tag: 'adhdial-focus', hash: '#/focus' },
     )
   }
 
@@ -61,7 +64,8 @@ export function dueReminders(d: Data, now: Date): Reminder[] {
       })
   }
 
-  if (s.remindBigAt === hour && !d.tasks.some((x) => x.plannedFor === today && x.big && x.status !== 'done'))
+  // Picked counts, done or not: finishing all three is no reason to be asked to pick again.
+  if (s.remindBigAt === hour && !d.tasks.some((x) => x.plannedFor === today && x.big))
     out.push({ key: `big:${today}`, title: 'Ready to pick today’s three?', body: 'A minute now makes the rest of the day lighter.', tag: 'adhdial-big', hash: '#/today' })
 
   if (s.remindWindDownAt === hour && !d.shutdowns[today])

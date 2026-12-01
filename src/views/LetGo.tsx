@@ -28,7 +28,10 @@ export function RecentlyLetGo() {
   // Anything past 30 days goes, here too, so a device without a server tidies up the same way.
   useEffect(() => {
     purge()
-    const t = setInterval(() => setNow(Date.now()), 60 * 60_000)
+    const t = setInterval(() => {
+      setNow(Date.now())
+      purge()
+    }, 60 * 60_000)
     return () => clearInterval(t)
   }, [purge])
 
@@ -52,7 +55,8 @@ export function RecentlyLetGo() {
         <>
           <ul className="people">
             {shown.map((x) => {
-              const left = Math.max(1, Math.ceil((x.at + TRASH_MS - now) / DAY))
+              // (the server stamps the time, which can be a moment after this page's clock)
+              const left = Math.min(TRASH_DAYS, Math.max(1, Math.ceil((x.at + TRASH_MS - now) / DAY)))
               return (
                 <li key={`${x.kind}:${x.id}`}>
                   <div className="row gap" style={{ minWidth: 0 }}>

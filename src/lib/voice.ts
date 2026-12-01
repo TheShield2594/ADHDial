@@ -75,6 +75,7 @@ export function useDictation(onLine: (text: string) => void) {
     r.interimResults = true
     r.lang = navigator.language || 'en-US'
     r.onresult = (e) => {
+      if (rec.current !== r) return // an earlier session still winding down
       let heard = ''
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const res = e.results[i]
@@ -86,12 +87,14 @@ export function useDictation(onLine: (text: string) => void) {
       setInterim(heard.trim())
     }
     r.onerror = (e) => {
+      if (rec.current !== r) return
       if (e.error === 'no-speech' || e.error === 'aborted') return // a quiet moment isn't a problem
       want.current = false
       setProblem(PROBLEMS[e.error] ?? 'Voice stopped. Tap the mic to try again.')
     }
     // Some browsers end after a pause or a minute; keep going until she says stop.
     r.onend = () => {
+      if (rec.current !== r) return // a stopped session never restarts itself
       setInterim('')
       if (want.current) {
         try {
