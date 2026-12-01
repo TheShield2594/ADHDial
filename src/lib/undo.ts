@@ -1,0 +1,62 @@
+import { useStore, type Task } from '../store'
+import { toast } from './toast'
+import { celebrate } from './sound'
+import { prettyDay } from './util'
+
+/**
+ * Every "throw it away" or "done" action goes through here: it happens straight away, and a
+ * toast offers Undo for a few seconds. No confirm boxes, no lost work from an impulsive tap.
+ */
+
+const s = () => useStore.getState()
+const short = (t: string) => (t.length > 40 ? `${t.slice(0, 38)}…` : t) || 'Untitled'
+
+export function letGoTask(id: string, verb = 'Let go of') {
+  const task = s().tasks.find((t) => t.id === id)
+  if (!task) return
+  s().deleteTask(id)
+  toast(`${verb} “${short(task.title)}”`, () => s().restoreTask(task))
+}
+
+/** Tick it off. Repeating tasks say when they'll be back. */
+export function completeTask(id: string, opts: { big?: boolean; patch?: Partial<Task> } = {}) {
+  const before = s().tasks.find((t) => t.id === id)
+  if (!before || before.status === 'done') return
+  const nextId = s().completeTask(id)
+  if (opts.patch) s().updateTask(id, opts.patch)
+  celebrate(opts.big ?? before.big)
+  const next = nextId ? s().tasks.find((t) => t.id === nextId) : undefined
+  const when = next ? next.plannedFor ?? next.due : null
+  const back = when && ({ Today: 'today', Tomorrow: 'tomorrow' }[prettyDay(when)] ?? `on ${prettyDay(when)}`)
+  toast(back ? `Done: “${short(before.title)}”. It’s back ${back}.` : `Done: “${short(before.title)}”`, () => {
+    if (nextId) s().deleteTask(nextId)
+    s().updateTask(id, { status: before.status, doneAt: before.doneAt, steps: before.steps, repeat: before.repeat, leftOff: before.leftOff })
+  })
+}
+
+export function deleteNote(id: string) {
+  const note = s().notes.find((n) => n.id === id)
+  if (!note) return
+  s().deleteNote(id)
+  toast(`Deleted “${short(note.title)}”`, () => s().restoreNote(note))
+}
+
+export function deleteProject(id: string) {
+  const project = s().projects.find((p) => p.id === id)
+  if (!project) return
+  const taskIds = s().tasks.filter((t) => t.projectId === id).map((t) => t.id)
+  s().deleteProject(id)
+  toast(`Deleted “${short(project.name)}”. Its tasks stay.`, () => s().restoreProject(project, taskIds))
+}
+
+/** Brain-dump item → note. Undo turns it back into the task it was. */
+export function taskToNote(id: string) {
+  const task = s().tasks.find((t) => t.id === id)
+  if (!task) return
+  const noteId = s().addNote({ title: task.title, body: task.notes })
+  s().deleteTask(id)
+  toast(`Moved “${short(task.title)}” to Notes`, () => {
+    s().deleteNote(noteId)
+    s().restoreTask(task)
+  })
+}

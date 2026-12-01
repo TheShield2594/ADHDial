@@ -8,6 +8,7 @@ import { externalDraft } from '../../shared/model'
 import { Empty, EnergyPicker } from '../components/bits'
 import { TaskRow } from '../components/TaskRow'
 import { PageHelp } from '../components/Tour'
+import { letGoTask, taskToNote } from '../lib/undo'
 
 const SHOW = 3
 /** "2026-12-05" → "Dec 5" (parsed as a plain date, so the day never shifts with the timezone). */
@@ -68,7 +69,7 @@ function FromApps({ items }: { items: ExternalItem[] }) {
 export function Inbox() {
   const tasks = useStore((s) => s.tasks)
   const projects = useStore((s) => s.projects)
-  const { addTask, updateTask, deleteTask, planForToday, addNote } = useStore()
+  const { addTask, updateTask, planForToday } = useStore()
   const inbox = tasks.filter((t) => t.status === 'inbox')
   const external = useExternal()
   const [text, setText] = useState('')
@@ -153,16 +154,10 @@ export function Inbox() {
             <button className="btn" onClick={() => updateTask(current.id, { status: 'someday' })}>
               <Cloud size={16} /> Someday
             </button>
-            <button
-              className="btn"
-              onClick={() => {
-                addNote({ title: current.title, body: current.notes })
-                deleteTask(current.id)
-              }}
-            >
+            <button className="btn" onClick={() => taskToNote(current.id)}>
               <FileText size={16} /> It’s a note
             </button>
-            <button className="btn btn-danger-ghost" onClick={() => deleteTask(current.id)}>
+            <button className="btn btn-danger-ghost" onClick={() => letGoTask(current.id)}>
               <Trash2 size={16} /> Let it go
             </button>
           </div>

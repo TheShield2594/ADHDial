@@ -1,0 +1,161 @@
+import { useMemo, useState } from 'react'
+import { Search } from 'lucide-react'
+import { useStore, type Energy, type Status, type Task } from '../store'
+import { useNow } from '../lib/now'
+import { dayKey } from '../lib/util'
+import { ENERGY, Empty } from '../components/bits'
+import { TaskRow } from '../components/TaskRow'
+import { PageHelp } from '../components/Tour'
+
+/** "I have about…" — only tasks whose remaining estimate fits (un-timed ones always fit). */
+const TIMES: { label: string; min: number | null }[] = [
+  { label: 'Any time', min: null },
+  { label: '5 min', min: 5 },
+  { label: '15 min', min: 15 },
+  { label: '30 min', min: 30 },
+  { label: '1 hour', min: 60 },
+]
+
+const GROUPS: { status: Status; label: string; hint: string; open: boolean }[] = [
+  { status: 'doing', label: 'Doing', hint: 'Already started', open: true },
+  { status: 'next', label: 'Up next', hint: 'Ready when you are', open: true },
+  { status: 'someday', label: 'Someday / maybe', hint: 'Parked, not forgotten', open: true },
+  { status: 'inbox', label: 'Brain dump', hint: 'Not sorted yet', open: false },
+  { status: 'done', label: 'Done', hint: 'Newest first', open: false },
+]
+
+const DONE_PAGE = 20
+
+/**
+ * Every task in one place, so nothing parked in Someday (or without a project) ever vanishes.
+ * The filters answer "what can I do right now?" without having to think about the whole list.
+ */
+export function Tasks() {
+  const tasks = useStore((s) => s.tasks)
+  const projects = useStore((s) => s.projects)
+  const today = dayKey(new Date(useNow()))
+  const [q, setQ] = useState('')
+  const [energy, setEnergy] = useState<Energy | null>(null)
+  const [minutes, setMinutes] = useState<number | null>(null)
+  const [project, setProject] = useState<string>('')
+  const [doneShown, setDoneShown] = useState(DONE_PAGE)
+
+  const groups = useMemo(() => {
+    const lq = q.trim().toLowerCase()
+    const match = (t: Task) =>
+      (!lq || t.title.toLowerCase().includes(lq) || t.notes.toLowerCase().includes(lq)) &&
+      (!energy || t.energy === energy) &&
+      (minutes == null || t.estimate == null || t.estimate - t.spent <= minutes) &&
+      (!project || (project === 'none' ? !t.projectId : t.projectId === project))
+    // Today first, then the nearest real deadline, then newest.
+    const rank = (t: Task) => [t.plannedFor && t.plannedFor <= today ? 0 : 1, t.due ?? '9999-99-99', -t.createdAt] as const
+    const order = (a: Task, b: Task) => {
+      const [x, y] = [rank(a), rank(b)]
+      return x[0] - y[0] || x[1].localeCompare(y[1]) || x[2] - y[2]
+    }
+    const shown = tasks.filter(match)
+    return GROUPS.map((g) => ({
+      ...g,
+      items: shown.filter((t) => t.status === g.status).sort(g.status === 'done' ? (a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0) : order),
+    }))
+  }, [tasks, q, energy, minutes, project, today])
+
+  const filtering = !!(q.trim() || energy || minutes != null || project)
+  const count = groups.reduce((a, g) => a + (g.status === 'done' ? 0 : g.items.length), 0)
+
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <p className="eyebrow">Everything in one place</p>
+          <div className="title-row">
+            <h1>All tasks</h1>
+            <PageHelp view="tasks" name="All tasks" />
+          </div>
+        </div>
+      </header>
+
+      <section className="card task-filters" data-tour="tasks">
+        <div className="search">
+          <Search size={17} aria-hidden="true" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a task…" aria-label="Find a task" />
+        </div>
+        <div className="filter-row" role="group" aria-label="Time I have">
+          <span className="muted small">I have</span>
+          {TIMES.map((t) => (
+            <button key={t.label} className={`pill ${minutes === t.min ? 'on' : ''}`} aria-pressed={minutes === t.min} onClick={() => setMinutes(t.min)}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <div className="filter-row" role="group" aria-label="Energy">
+          <span className="muted small">Energy</span>
+          <button className={`pill ${!energy ? 'on' : ''}`} aria-pressed={!energy} onClick={() => setEnergy(null)}>
+            Any
+          </button>
+          {(Object.keys(ENERGY) as Energy[]).map((e) => (
+            <button key={e} className={`pill ${energy === e ? 'on' : ''}`} aria-pressed={energy === e} onClick={() => setEnergy(energy === e ? null : e)}>
+              {ENERGY[e].label}
+            </button>
+          ))}
+          <select value={project} onChange={(e) => setProject(e.target.value)} aria-label="Project" className="filter-select">
+            <option value="">All projects</option>
+            <option value="none">No project</option>
+            {projects
+              .filter((p) => !p.archived)
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.emoji} {p.name}
+                </option>
+              ))}
+          </select>
+        </div>
+        {filtering && (
+          <p className="muted small" role="status">
+            {count === 0 ? 'Nothing open matches. ' : `${count} open ${count === 1 ? 'task fits' : 'tasks fit'}. `}
+            <button
+              className="linklike"
+              onClick={() => {
+                setQ('')
+                setEnergy(null)
+                setMinutes(null)
+                setProject('')
+              }}
+            >
+              Clear filters
+            </button>
+          </p>
+        )}
+      </section>
+
+      {tasks.length === 0 ? (
+        <Empty emoji="🗒️" title="No tasks yet">
+          Brain-dump anything with ⌘K and it lands here.
+        </Empty>
+      ) : (
+        groups.map((g) =>
+          g.items.length === 0 ? null : (
+            // Remount when filters change, so a search can open a folded group.
+            <details key={`${g.status}:${filtering}`} className="task-group" open={g.open || filtering}>
+              <summary>
+                <h2>{g.label}</h2>
+                <span className="count">{g.items.length}</span>
+                <span className="muted small">{g.hint}</span>
+              </summary>
+              <div className="list">
+                {(g.status === 'done' ? g.items.slice(0, doneShown) : g.items).map((t) => (
+                  <TaskRow key={t.id} task={t} showPlan={g.status !== 'done'} compact={g.status === 'done'} />
+                ))}
+              </div>
+              {g.status === 'done' && g.items.length > doneShown && (
+                <button className="linklike small" onClick={() => setDoneShown(doneShown + DONE_PAGE)}>
+                  Show {Math.min(DONE_PAGE, g.items.length - doneShown)} more
+                </button>
+              )}
+            </details>
+          ),
+        )
+      )}
+    </div>
+  )
+}

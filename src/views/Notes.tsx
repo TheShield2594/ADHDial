@@ -4,6 +4,7 @@ import { useStore, type Note } from '../store'
 import { go } from '../lib/nav'
 import { Empty } from '../components/bits'
 import { PageHelp } from '../components/Tour'
+import { deleteNote } from '../lib/undo'
 
 const TAG_RE = /(^|\s)#([\p{L}\p{N}_-]+)/gu
 const LINK_RE = /\[\[([^\]]+)\]\]/g
@@ -86,7 +87,7 @@ function Rendered({ body, onLink, onTag, onToggle }: { body: string; onLink: (t:
 
 function Editor({ note }: { note: Note }) {
   const notes = useStore((s) => s.notes)
-  const { updateNote, deleteNote, addNote } = useStore()
+  const { updateNote, addNote } = useStore()
   const [mode, setMode] = useState<'edit' | 'view'>(note.body ? 'view' : 'edit')
 
   const backlinks = notes.filter((n) => n.id !== note.id && note.title && linksOf(n.body).includes(note.title.trim().toLowerCase()))
@@ -130,10 +131,8 @@ function Editor({ note }: { note: Note }) {
             className="icon-btn"
             aria-label="Delete note"
             onClick={() => {
-              if (confirm('Delete this note?')) {
-                deleteNote(note.id)
-                go('notes')
-              }
+              go('notes')
+              deleteNote(note.id)
             }}
           >
             <Trash2 size={18} />

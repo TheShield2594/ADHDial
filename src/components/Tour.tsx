@@ -104,6 +104,14 @@ const STEPS: Step[] = [
     how: 'Choose a task, press Start, and give it just the first few minutes. Stopping early still counts.',
   },
   {
+    view: 'tasks',
+    target: '[data-tour="tasks"]',
+    area: 'tasks',
+    title: 'All tasks: nothing gets lost',
+    body: 'Every task lives here, including the ones parked in Someday or without a project.',
+    how: 'Tell it how much time and energy you have, and it shows only what fits.',
+  },
+  {
     view: 'projects',
     target: '.project-card, [data-tour="projects"]',
     area: 'projects',

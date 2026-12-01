@@ -6,6 +6,7 @@ import { go } from '../lib/nav'
 import { Empty, Ring } from '../components/bits'
 import { TaskRow } from '../components/TaskRow'
 import { PageHelp } from '../components/Tour'
+import { deleteProject } from '../lib/undo'
 
 const EMOJIS = ['✨', '💼', '🏡', '🎨', '📚', '💪', '💰', '🌱', '🧠', '🎯', '✈️', '🐾']
 
@@ -56,7 +57,7 @@ function NewProject({ onDone }: { onDone: () => void }) {
 function Board({ project }: { project: Project }) {
   const allTasks = useStore((s) => s.tasks)
   const settings = useStore((s) => s.settings)
-  const { updateTask, addTask, updateProject, deleteProject } = useStore()
+  const { updateTask, addTask, updateProject } = useStore()
   const [drag, setDrag] = useState<string | null>(null)
   const [over, setOver] = useState<Status | null>(null)
   const [adding, setAdding] = useState<Status | null>(null)
@@ -97,10 +98,8 @@ function Board({ project }: { project: Project }) {
             title="Delete project"
             aria-label="Delete project"
             onClick={() => {
-              if (confirm('Delete this project? Its tasks stay, just without a project.')) {
-                deleteProject(project.id)
-                go('projects')
-              }
+              go('projects')
+              deleteProject(project.id)
             }}
           >
             <Trash2 size={18} />

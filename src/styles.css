@@ -2449,3 +2449,100 @@ h1 .emoji {
 .page-help:hover {
   color: var(--accent-ink);
 }
+
+/* ─── toast (undo) ─── */
+.toast-region {
+  position: fixed;
+  left: 50%;
+  bottom: 1.25rem;
+  transform: translateX(-50%);
+  z-index: 70;
+  width: max-content;
+  max-width: calc(100vw - 2rem);
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.55rem 0.55rem 0.55rem 1rem;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  box-shadow: var(--shadow-lg);
+  animation: rise 0.25s var(--ease);
+}
+.toast > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.toast-undo {
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+@media (max-width: 780px) {
+  .toast-region {
+    bottom: calc(4.75rem + env(safe-area-inset-bottom));
+  }
+}
+
+/* ─── all tasks ─── */
+.task-filters {
+  gap: 0.6rem;
+}
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.filter-row > .muted {
+  min-width: 3.5rem;
+}
+.filter-select {
+  width: auto;
+  margin-left: auto;
+}
+.task-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.task-group > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  cursor: pointer;
+  list-style: none;
+  padding: 0.25rem 0;
+  border-radius: var(--r-sm);
+}
+.task-group > summary::-webkit-details-marker {
+  display: none;
+}
+.task-group > summary::before {
+  content: '›';
+  color: var(--muted);
+  font-weight: 700;
+  transition: transform 0.15s var(--ease);
+}
+.task-group[open] > summary::before {
+  transform: rotate(90deg);
+}
+.task-group > summary h2 {
+  font-size: 1.15rem;
+}
+.task-group > summary .count {
+  color: var(--muted);
+  font-weight: 700;
+}
+.task-group[open] > .list {
+  margin-bottom: 0.75rem;
+}
+@media (max-width: 780px) {
+  .filter-select {
+    margin-left: 0;
+  }
+}

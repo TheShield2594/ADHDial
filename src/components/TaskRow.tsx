@@ -1,14 +1,13 @@
-import { CalendarPlus, Check, Play, Star, Undo2 } from 'lucide-react'
-import { projectColor } from '../../shared/model'
+import { CalendarPlus, Check, Play, Repeat as RepeatIcon, Star, Undo2 } from 'lucide-react'
+import { projectColor, repeatLabel } from '../../shared/model'
 import { useStore, type Task } from '../store'
 import { useUI, go } from '../lib/nav'
 import { useFocus } from '../lib/focus'
-import { celebrate } from '../lib/sound'
+import { completeTask } from '../lib/undo'
 import { addDays, dayKey, fmtMinutes, prettyDay } from '../lib/util'
 import { EnergyChip, Ring } from './bits'
 
 export function Checkbox({ task, big }: { task: Task; big?: boolean }) {
-  const complete = useStore((s) => s.completeTask)
   const reopen = useStore((s) => s.reopenTask)
   const done = task.status === 'done'
   return (
@@ -19,10 +18,7 @@ export function Checkbox({ task, big }: { task: Task; big?: boolean }) {
       onClick={(e) => {
         e.stopPropagation()
         if (done) reopen(task.id)
-        else {
-          complete(task.id)
-          celebrate(task.big)
-        }
+        else completeTask(task.id)
       }}
     >
       <Check size={big ? 18 : 14} strokeWidth={3} />
@@ -87,6 +83,11 @@ export function TaskRow({
             {task.due && !done && <DueChip due={task.due} today={today} />}
             {task.energy && <EnergyChip energy={task.energy} />}
             {task.estimate != null && <span className="chip">⏱ {fmtMinutes(task.estimate)}</span>}
+            {task.repeat && (
+              <span className="chip">
+                <RepeatIcon size={13} aria-hidden="true" /> {repeatLabel(task.repeat)}
+              </span>
+            )}
             {task.steps.length > 0 && (
               <span className="chip">
                 <Ring value={stepsDone / task.steps.length} size={14} stroke={2.5} /> {stepsDone}/{task.steps.length} steps

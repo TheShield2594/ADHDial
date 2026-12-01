@@ -11,10 +11,12 @@ It's a self-hosted, multi-user app with no ads or tracking. Each person signs in
 | **Today** | A daily energy and mood check-in, a **Big 3** for the day, *Pick for me*, the total planned time as a real finish time, a gentle overload warning, and a note from yesterday-you. |
 | **Brain Dump** | ⌘K / Ctrl+K from anywhere. Paste a messy list and each line becomes an item. Sort later, one item at a time: Today · Up next · Someday · It's a note · Let it go. |
 | **Focus** | A visual time dial, tiny-step checklist, 2-minute wrap-up chime, thought parking lot, brown noise, focus buddy, and a "where I left off" breadcrumb. The timer keeps running on every page. |
+| **All tasks** | Every task in one place, including Someday and project-less ones. Filter by the time and energy you have right now ("I have 15 min, low battery"). |
 | **Projects** | A kanban board per project (Ideas → Up next → Doing → Done) with a *Doing* limit and a "Why this matters" banner. |
 | **Notes** | Your second brain: lightweight markdown, `[[wiki links]]`, backlinks, `#tags`, checklists and search. |
 | **Wins** | What you did, how long you focused, and your personal time-estimate multiplier. No streaks to break. |
 | **Wind Down** | An end-of-day shutdown ritual that closes open loops and leaves a note for tomorrow. |
+| **Repeats & undo** | Tasks can repeat (daily, weekdays, weekly, every 2 weeks, monthly). Tick one off and a fresh copy comes back on its next date; missed ones are skipped, never piled up. Completing or letting go of anything shows an **Undo** toast instead of an "are you sure?" box. |
 | **Settings** | Light, dark or auto theme, **Calm mode**, timer defaults, limits, and JSON backup and restore. |
 
 The reasoning and evidence behind each feature (including where the evidence is weak) are in **[RESEARCH.md](./RESEARCH.md)**.
@@ -87,7 +89,7 @@ For the xAI API (Remote MCP tools), use:
 | Projects & notes | `list_projects`, `create_project`, `search_notes`, `read_note`, `write_note` |
 | Calendar | `calendar_events`, `schedule_time_block` (puts a task on Google Calendar) |
 
-There are also two prompts: `plan_my_day` and `wind_down`. The server sends instructions telling the assistant to be brief and shame-free, capture before organizing, keep today to 3 Big tasks, break tasks into tiny physical steps, and talk in clock times. Tasks, projects and notes can be referred to by title, so "mark the dentist thing done" works.
+There are also two prompts: `plan_my_day` and `wind_down`. The server sends instructions telling the assistant to be brief and shame-free, capture before organizing, keep today to 3 Big tasks, break tasks into tiny physical steps, and talk in clock times. Tasks, projects and notes can be referred to by title, so "mark the dentist thing done" works. `add_task` and `update_task` take a `repeat` rule, and `complete_task` creates the next copy of a repeating task.
 
 ## Connect your apps (Composio)
 
@@ -109,7 +111,7 @@ Notion, Slack, Trello, Asana, Linear, ClickUp and monday.com can be connected on
 
 ## How sync works
 
-Every change, from the app or from Grok, is a small named operation such as `completeTask`. The browser and the server run the same functions on it (`shared/model.ts`). The browser applies a change instantly and sends it to the server. The server's copy is the source of truth, and edits made in Grok appear in the app within about 10 seconds, or immediately when you switch back to the tab. Edits made offline are queued and sent when you reconnect.
+Every change, from the app or from Grok, is a small named operation such as `completeTask`. The browser and the server run the same functions on it (`shared/model.ts`). The browser applies a change instantly and sends it to the server. The server's copy is the source of truth, and edits made in Grok appear in the app within about 10 seconds, or immediately when you switch back to the tab. Edits made offline are queued and sent when you reconnect. Typing is merged into one change per field, so a long offline session stays small, and if the server ever refuses a change only that one change is dropped, never the edits around it.
 
 ## Stack
 

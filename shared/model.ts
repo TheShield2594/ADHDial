@@ -21,6 +21,17 @@ export interface Step {
   done: boolean
 }
 
+/**
+ * How a task comes back once it's done. `weekday` means the next Monday–Friday.
+ * `next` is the id of the copy that completing this one created, so un-ticking can take it back.
+ */
+export interface Repeat {
+  every: number
+  unit: 'day' | 'weekday' | 'week' | 'month'
+  next?: string
+}
+export const REPEAT_UNITS: Repeat['unit'][] = ['day', 'weekday', 'week', 'month']
+
 /** Where a task came from when it was pulled in from a connected app (Gmail, Todoist…). */
 export interface TaskSource {
   app: string
@@ -65,6 +76,8 @@ export interface Task {
   doneAt: number | null
   /** Set when the task was kept from a connected app, so it is never offered twice */
   source: TaskSource | null
+  /** Recurring task: completing it creates the next one */
+  repeat: Repeat | null
 }
 
 export interface Project {
@@ -189,6 +202,83 @@ export function addDays(key: string, n: number): string {
   return dt.toISOString().slice(0, 10)
 }
 
+/** Whole days from `a` to `b` (both YYYY-MM-DD). */
+export function daysBetween(a: string, b: string): number {
+  const t = (k: string) => {
+    const [y, m, d] = k.split('-').map(Number)
+    return Date.UTC(y, m - 1, d)
+  }
+  return Math.round((t(b) - t(a)) / 86_400_000)
+}
+
+/* ───────────── repeating tasks ───────────── */
+
+/** A repeat rule from anything (client patch, backup, MCP), or null if it isn't one. */
+export function safeRepeat(r: unknown): Repeat | null {
+  if (!r || typeof r !== 'object') return null
+  const x = r as Record<string, unknown>
+  if (!REPEAT_UNITS.includes(x.unit as Repeat['unit'])) return null
+  const every = typeof x.every === 'number' && Number.isFinite(x.every) ? Math.min(365, Math.max(1, Math.round(x.every))) : 1
+  return { every, unit: x.unit as Repeat['unit'], ...(typeof x.next === 'string' && x.next ? { next: x.next } : {}) }
+}
+
+/** One step of a repeat rule from `key`. Months keep the day, clamped to the month's end (Jan 31 → Feb 28). */
+function stepRepeat(key: string, r: Repeat): string {
+  const n = Math.max(1, r.every)
+  if (r.unit === 'day') return addDays(key, n)
+  if (r.unit === 'week') return addDays(key, 7 * n)
+  if (r.unit === 'weekday') {
+    let k = key
+    for (let i = 0; i < n; i++) {
+      do k = addDays(k, 1)
+      while ([0, 6].includes(new Date(`${k}T12:00:00Z`).getUTCDay()))
+    }
+    return k
+  }
+  const [y, m, d] = key.split('-').map(Number)
+  const first = new Date(Date.UTC(y, m - 1 + n, 1))
+  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate()
+  first.setUTCDate(Math.min(d, last))
+  return first.toISOString().slice(0, 10)
+}
+
+/**
+ * The next date a repeating task is due back, counted from its schedule (`anchor`) so a monthly
+ * bill stays on the 1st, but never today or earlier: missed ones are skipped, never piled up.
+ */
+export function nextOccurrence(r: Repeat, anchor: string, today: string): string {
+  let k = anchor
+  for (let i = 0; i < 2000 && k <= today; i++) k = stepRepeat(k, r)
+  return k > today ? k : addDays(today, 1)
+}
+
+export function repeatLabel(r: Repeat): string {
+  if (r.unit === 'weekday') return 'Every weekday'
+  if (r.every === 1) return { day: 'Every day', week: 'Every week', month: 'Every month' }[r.unit]
+  return `Every ${r.every} ${r.unit}s`
+}
+
+/** The fresh copy a repeating task leaves behind when it's done: same task, clean slate, next date. */
+function nextRepeat(t: Task, r: Repeat, nextId: string, today: string, now: number): Task {
+  const anchor = t.due ?? t.plannedFor ?? today
+  const next = nextOccurrence(r, anchor, today)
+  const shift = (k: string | null) => (k ? addDays(k, daysBetween(anchor, next)) : null)
+  let plannedFor = t.plannedFor ? shift(t.plannedFor) : t.due ? null : next
+  if (plannedFor && plannedFor <= today) plannedFor = addDays(today, 1)
+  return newTask(nextId, now, {
+    title: t.title,
+    notes: t.notes,
+    status: t.status === 'someday' ? 'someday' : 'next',
+    projectId: t.projectId,
+    energy: t.energy,
+    estimate: t.estimate,
+    steps: t.steps.map((s, i) => ({ id: `${nextId}-${i}`, text: s.text, done: false })),
+    plannedFor,
+    due: shift(t.due),
+    repeat: { every: r.every, unit: r.unit },
+  })
+}
+
 /* ───────────── connected apps ───────────── */
 
 const HIDDEN_EXTERNAL_MAX = 500
@@ -229,6 +319,7 @@ export function newTask(id: string, now: number, d: Draft): Task {
     createdAt: now,
     doneAt: null,
     source: null,
+    repeat: null,
     ...d,
   }
 }
@@ -303,12 +394,38 @@ export const ops = {
     const { id: _ignore, createdAt: _c, ...patch } = a.patch
     void _ignore
     void _c
+    if ('repeat' in patch) patch.repeat = safeRepeat(patch.repeat)
     return mapTask(d, a.id, (t) => ({ ...t, ...patch }))
   },
   deleteTask: (d: Data, a: { id: string }): Data => ({ ...d, tasks: d.tasks.filter((t) => t.id !== a.id) }),
-  completeTask: (d: Data, a: { id: string; now: number }): Data =>
-    mapTask(d, a.id, (t) => ({ ...t, status: 'done', doneAt: a.now, steps: t.steps.map((s) => ({ ...s, done: true })) })),
-  reopenTask: (d: Data, a: { id: string }): Data => mapTask(d, a.id, (t) => ({ ...t, status: 'next', doneAt: null })),
+  /** Undo: put a task back exactly as it was (a no-op if it's still there). */
+  restoreTask: (d: Data, a: { task: Task }): Data =>
+    !a.task || typeof a.task.id !== 'string' || d.tasks.some((t) => t.id === a.task.id) ? d : { ...d, tasks: [normalizeTask(a.task), ...d.tasks] },
+  /**
+   * Done. A repeating task also leaves its next copy behind, which needs `today` and `nextId`
+   * (passed in, so the browser and server create the very same task).
+   */
+  completeTask: (d: Data, a: { id: string; now: number; today?: string; nextId?: string }): Data => {
+    const t = d.tasks.find((x) => x.id === a.id)
+    if (!t || t.status === 'done') return d
+    const done: Task = { ...t, status: 'done', doneAt: a.now, steps: t.steps.map((s) => ({ ...s, done: true })) }
+    const r = safeRepeat(t.repeat)
+    if (!r || !a.today || !a.nextId || d.tasks.some((x) => x.id === a.nextId)) return mapTask(d, a.id, () => done)
+    const next = nextRepeat(t, r, a.nextId, a.today, a.now)
+    return { ...d, tasks: [next, ...d.tasks.map((x) => (x.id === a.id ? { ...done, repeat: { ...r, next: a.nextId! } } : x))] }
+  },
+  /** Not done after all. For a repeating task, the copy it left behind goes away again (unless it's been started). */
+  reopenTask: (d: Data, a: { id: string }): Data => {
+    const t = d.tasks.find((x) => x.id === a.id)
+    if (!t) return d
+    const nextId = t.repeat?.next
+    const spawned = nextId ? d.tasks.find((x) => x.id === nextId) : undefined
+    const untouched = spawned && spawned.status !== 'done' && spawned.spent === 0 && !spawned.steps.some((s) => s.done)
+    const tasks = d.tasks
+      .filter((x) => !(untouched && x.id === nextId))
+      .map((x) => (x.id === a.id ? { ...x, status: 'next' as const, doneAt: null, repeat: x.repeat ? { every: x.repeat.every, unit: x.repeat.unit } : null } : x))
+    return { ...d, tasks }
+  },
   toggleStep: (d: Data, a: { taskId: string; stepId: string }): Data =>
     mapTask(d, a.taskId, (t) => ({ ...t, steps: t.steps.map((s) => (s.id === a.stepId ? { ...s, done: !s.done } : s)) })),
   addStep: (d: Data, a: { taskId: string; id: string; text: string }): Data =>
@@ -346,6 +463,16 @@ export const ops = {
     projects: d.projects.filter((p) => p.id !== a.id),
     tasks: d.tasks.map((t) => (t.projectId === a.id ? { ...t, projectId: null } : t)),
   }),
+  /** Undo a project delete: the project comes back and so do its tasks' links to it. */
+  restoreProject: (d: Data, a: { project: Project; taskIds: string[] }): Data => {
+    if (!a.project || typeof a.project.id !== 'string' || d.projects.some((p) => p.id === a.project.id)) return d
+    const ids = new Set(Array.isArray(a.taskIds) ? a.taskIds : [])
+    return {
+      ...d,
+      projects: [...d.projects, a.project],
+      tasks: d.tasks.map((t) => (ids.has(t.id) && !t.projectId ? { ...t, projectId: a.project.id } : t)),
+    }
+  },
 
   addNote: (d: Data, a: { id: string; now: number; note?: Partial<Note> }): Data =>
     d.notes.some((n) => n.id === a.id) ? d : { ...d, notes: [{ title: '', body: '', pinned: false, ...a.note, id: a.id, createdAt: a.now, updatedAt: a.now }, ...d.notes] },
@@ -354,6 +481,8 @@ export const ops = {
     notes: d.notes.map((n) => (n.id === a.id ? { ...n, ...a.patch, id: n.id, updatedAt: a.now } : n)),
   }),
   deleteNote: (d: Data, a: { id: string }): Data => ({ ...d, notes: d.notes.filter((n) => n.id !== a.id) }),
+  restoreNote: (d: Data, a: { note: Note }): Data =>
+    !a.note || typeof a.note.id !== 'string' || d.notes.some((n) => n.id === a.note.id) ? d : { ...d, notes: [a.note, ...d.notes] },
 
   checkIn: (d: Data, a: { day: string; checkIn: CheckIn }): Data => ({ ...d, checkIns: { ...d.checkIns, [a.day]: a.checkIn } }),
   // The id is the focus block's id, so two tabs (or a retry) logging the same block count it once.
@@ -386,6 +515,64 @@ export function applyOp(d: Data, op: Op): Data {
   return fn(d, op.args)
 }
 
+/** The ops at the front of the queue that fit in one request. Always at least one. */
+export function takeBatch<T>(pending: T[], limit: number, maxBytes: number): T[] {
+  const out: T[] = []
+  let bytes = 0
+  for (const op of pending) {
+    const n = JSON.stringify(op).length
+    if (out.length >= limit || (out.length && bytes + n > maxBytes)) break
+    out.push(op)
+    bytes += n
+  }
+  return out
+}
+
+/**
+ * Queue `op` after `pending`. Typing sends one edit per keystroke, so an edit to the same
+ * task, note, project or settings as the op right before it is merged into that op instead.
+ * The first `locked` ops are already on their way to the server and are never touched.
+ * Only the op immediately before is merged, so the order of different changes is kept.
+ */
+export function enqueueOp(pending: Op[], op: Op, locked = 0): Op[] {
+  const last = pending[pending.length - 1]
+  if (pending.length <= locked || !last || last.type !== op.type) return [...pending, op]
+  let merged: Op | null = null
+  if (op.type === 'updateTask' && last.type === 'updateTask' && last.args.id === op.args.id)
+    merged = { type: 'updateTask', args: { id: op.args.id, patch: { ...last.args.patch, ...op.args.patch } } }
+  else if (op.type === 'updateNote' && last.type === 'updateNote' && last.args.id === op.args.id)
+    merged = { type: 'updateNote', args: { id: op.args.id, now: op.args.now, patch: { ...last.args.patch, ...op.args.patch } } }
+  else if (op.type === 'updateProject' && last.type === 'updateProject' && last.args.id === op.args.id)
+    merged = { type: 'updateProject', args: { id: op.args.id, patch: { ...last.args.patch, ...op.args.patch } } }
+  else if (op.type === 'updateSettings' && last.type === 'updateSettings')
+    merged = { type: 'updateSettings', args: { patch: { ...last.args.patch, ...op.args.patch } } }
+  else if (op.type === 'saveShutdown' && last.type === 'saveShutdown' && last.args.day === op.args.day) merged = op
+  return merged ? [...pending.slice(0, -1), merged] : [...pending, op]
+}
+
+const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object'
+
+/** One task from anywhere (a backup, an old version, an undo) with every field the views rely on. */
+export function normalizeTask(t: Task, now = Date.now()): Task {
+  const str = (v: unknown, dflt = '') => (typeof v === 'string' ? v : dflt)
+  const num = (v: unknown, dflt = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : dflt)
+  return newTask(t.id, num(t.createdAt, now), {
+    ...t,
+    title: str(t.title),
+    notes: str(t.notes),
+    status: STATUSES.includes(t.status) ? t.status : 'next',
+    energy: ENERGIES.includes(t.energy as Energy) ? t.energy : null,
+    steps: Array.isArray(t.steps) ? t.steps.filter((x) => isObj(x) && typeof x.id === 'string' && typeof x.text === 'string').map((x) => ({ id: x.id, text: x.text, done: !!x.done })) : [],
+    leftOff: str(t.leftOff),
+    source: isObj(t.source) && typeof t.source.app === 'string' && typeof t.source.id === 'string'
+      ? { app: t.source.app, id: t.source.id, ...(typeof t.source.link === 'string' ? { link: t.source.link } : {}) }
+      : null,
+    spent: num(t.spent),
+    rolledOver: num(t.rolledOver),
+    repeat: safeRepeat(t.repeat),
+  })
+}
+
 /** Accept anything shaped like ADHDial data (an export file, an old version) and fill the gaps. */
 export function normalize(input: unknown): Data {
   const d = (input ?? {}) as Partial<Data>
@@ -395,22 +582,7 @@ export function normalize(input: unknown): Data {
   const num = (v: unknown, dflt = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : dflt)
   const now = Date.now()
   // Records missing the fields views rely on are dropped rather than crashing a screen later.
-  const tasks = d.tasks
-    .filter((t): t is Task => obj(t) && typeof t.id === 'string' && typeof t.title === 'string')
-    .map((t) => newTask(t.id, num(t.createdAt, now), {
-      ...t,
-      title: t.title,
-      notes: str(t.notes),
-      status: STATUSES.includes(t.status) ? t.status : 'next',
-      energy: ENERGIES.includes(t.energy as Energy) ? t.energy : null,
-      steps: Array.isArray(t.steps) ? t.steps.filter((x) => obj(x) && typeof x.id === 'string' && typeof x.text === 'string').map((x) => ({ id: x.id, text: x.text, done: !!x.done })) : [],
-      leftOff: str(t.leftOff),
-      source: obj(t.source) && typeof t.source.app === 'string' && typeof t.source.id === 'string'
-        ? { app: t.source.app, id: t.source.id, ...(typeof t.source.link === 'string' ? { link: t.source.link } : {}) }
-        : null,
-      spent: num(t.spent),
-      rolledOver: num(t.rolledOver),
-    }))
+  const tasks = d.tasks.filter((t): t is Task => obj(t) && typeof t.id === 'string' && typeof t.title === 'string').map((t) => normalizeTask(t, now))
   const projects = d.projects
     .filter((p): p is Project => obj(p) && typeof p.id === 'string' && typeof p.name === 'string')
     .map((p) => ({ id: p.id, name: p.name, emoji: str(p.emoji, '✨'), color: str(p.color, PALETTE[0]), why: str(p.why), archived: !!p.archived, createdAt: num(p.createdAt, now) }))

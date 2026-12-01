@@ -7,6 +7,18 @@ import { clockIn, dayKey, fmtMinutes } from '../lib/util'
 import { EnergyPicker } from './bits'
 import { Checkbox } from './TaskRow'
 import { blockTime, calendarReady } from '../lib/calendar'
+import { letGoTask } from '../lib/undo'
+import { repeatLabel, type Repeat } from '../../shared/model'
+
+/** The common rhythms. Anything else (set by an assistant) still shows up as its own option. */
+const REPEATS: Repeat[] = [
+  { every: 1, unit: 'day' },
+  { every: 1, unit: 'weekday' },
+  { every: 1, unit: 'week' },
+  { every: 2, unit: 'week' },
+  { every: 1, unit: 'month' },
+]
+const repeatKey = (r: Repeat | null) => (r ? `${r.unit}:${r.every}` : '')
 
 const LENGTHS = [15, 25, 30, 45, 60, 90, 120]
 
@@ -64,7 +76,7 @@ export function TaskDrawer() {
   const close = useUI((s) => s.openTask)
   const task = useStore((s) => s.tasks.find((t) => t.id === id))
   const projects = useStore((s) => s.projects).filter((p) => !p.archived)
-  const { updateTask, deleteTask, addStep, toggleStep, removeStep, planForToday, unplan, completeTask } = useStore()
+  const { updateTask, addStep, toggleStep, removeStep, planForToday, unplan, completeTask } = useStore()
   const setFocusTask = useFocus((s) => s.setTask)
   const [step, setStep] = useState('')
   const [blocking, setBlocking] = useState(false)
@@ -231,7 +243,28 @@ export function TaskDrawer() {
               <label htmlFor="due">Real deadline?</label>
               <input id="due" type="date" value={task.due ?? ''} onChange={(e) => updateTask(task.id, { due: e.target.value || null })} />
             </section>
+            <section className="field">
+              <label htmlFor="repeat">Repeats</label>
+              <select
+                id="repeat"
+                value={repeatKey(task.repeat)}
+                onChange={(e) => {
+                  const [unit, every] = e.target.value.split(':')
+                  updateTask(task.id, { repeat: unit ? { unit: unit as Repeat['unit'], every: Number(every) } : null })
+                }}
+              >
+                <option value="">Doesn’t repeat</option>
+                {[...REPEATS, ...(task.repeat && !REPEATS.some((r) => repeatKey(r) === repeatKey(task.repeat)) ? [task.repeat] : [])].map((r) => (
+                  <option key={repeatKey(r)} value={repeatKey(r)}>
+                    {repeatLabel(r)}
+                  </option>
+                ))}
+              </select>
+            </section>
           </div>
+          {task.repeat && task.status !== 'done' && (
+            <p className="hint">When you tick it off, a fresh copy comes back on its next date. Missed ones are skipped, never piled up.</p>
+          )}
 
           <section className="field">
             <label htmlFor="leftoff">📍 Where I left off</label>
@@ -259,13 +292,11 @@ export function TaskDrawer() {
           <button
             className="btn btn-danger-ghost"
             onClick={() => {
-              if (confirm('Delete this task? (Letting things go is allowed.)')) {
-                deleteTask(task.id)
-                close(null)
-              }
+              close(null)
+              letGoTask(task.id)
             }}
           >
-            <Trash2 size={16} /> Delete task
+            <Trash2 size={16} /> Let it go
           </button>
         </div>
       </aside>

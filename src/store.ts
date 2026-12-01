@@ -4,6 +4,7 @@ import {
   applyOp,
   dayKey,
   emptyData,
+  enqueueOp,
   normalize,
   seedData,
   type CheckIn,
@@ -33,7 +34,12 @@ interface Actions {
   addTask: (d: Draft) => string
   updateTask: (id: string, patch: Partial<Task>) => void
   deleteTask: (id: string) => void
-  completeTask: (id: string) => void
+  /** Undo helpers: put something back exactly as it was */
+  restoreTask: (task: Task) => void
+  restoreNote: (note: Note) => void
+  restoreProject: (project: Project, taskIds: string[]) => void
+  /** Returns the id of the next copy when the task repeats */
+  completeTask: (id: string) => string | null
   reopenTask: (id: string) => void
   toggleStep: (taskId: string, stepId: string) => void
   addStep: (taskId: string, text: string) => void
@@ -77,6 +83,12 @@ export const setOpListener = (fn: ((op: Op) => void) | null) => {
   onOp = fn
 }
 
+/** How many ops at the front of `pending` are on their way to the server (they must not be merged into). */
+let inFlight = 0
+export const setInFlight = (n: number) => {
+  inFlight = n
+}
+
 const pickData = (s: Data): Data => ({
   tasks: s.tasks,
   projects: s.projects,
@@ -91,9 +103,9 @@ const pickData = (s: Data): Data => ({
 
 export const useStore = create<State>()(
   persist(
-    (set) => {
+    (set, get) => {
       const dispatch = (op: Op) => {
-        set((s) => ({ ...applyOp(pickData(s), op), pending: onOp ? [...s.pending, op] : s.pending }))
+        set((s) => ({ ...applyOp(pickData(s), op), pending: onOp ? enqueueOp(s.pending, op, inFlight) : s.pending }))
         onOp?.(op)
       }
       const now = () => Date.now()
@@ -113,7 +125,15 @@ export const useStore = create<State>()(
         },
         updateTask: (id, patch) => dispatch({ type: 'updateTask', args: { id, patch } }),
         deleteTask: (id) => dispatch({ type: 'deleteTask', args: { id } }),
-        completeTask: (id) => dispatch({ type: 'completeTask', args: { id, now: now() } }),
+        restoreTask: (task) => dispatch({ type: 'restoreTask', args: { task } }),
+        restoreNote: (note) => dispatch({ type: 'restoreNote', args: { note } }),
+        restoreProject: (project, taskIds) => dispatch({ type: 'restoreProject', args: { project, taskIds } }),
+        completeTask: (id) => {
+          const t = get().tasks.find((x) => x.id === id)
+          const nextId = t?.repeat && t.status !== 'done' ? uid() : null
+          dispatch({ type: 'completeTask', args: { id, now: now(), today: today(), ...(nextId ? { nextId } : {}) } })
+          return nextId
+        },
         reopenTask: (id) => dispatch({ type: 'reopenTask', args: { id } }),
         toggleStep: (taskId, stepId) => dispatch({ type: 'toggleStep', args: { taskId, stepId } }),
         addStep: (taskId, text) => dispatch({ type: 'addStep', args: { taskId, id: uid(), text } }),

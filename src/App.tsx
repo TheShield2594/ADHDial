@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { NotebookPen, Settings as Cog, Sparkles, Sunset } from 'lucide-react'
+import { ListTodo, NotebookPen, Settings as Cog, Sparkles, Sunset } from 'lucide-react'
 import { useStore } from './store'
 import { useRoute, useUI } from './lib/nav'
 import { Sidebar, TabBar, FocusPill } from './components/Sidebar'
@@ -10,6 +10,7 @@ import { Today } from './views/Today'
 import { Inbox } from './views/Inbox'
 import { Focus, useFocusEngine } from './views/Focus'
 import { Projects } from './views/Projects'
+import { Tasks } from './views/Tasks'
 import { Notes } from './views/Notes'
 import { Wins } from './views/Wins'
 import { WindDown } from './views/WindDown'
@@ -17,6 +18,7 @@ import { Settings } from './views/Settings'
 import { Auth } from './views/Auth'
 import { Tour } from './components/Tour'
 import { startTour } from './lib/tour'
+import { ToastHost } from './components/Toast'
 
 function Welcome() {
   const syncStatus = useStore((s) => s.syncStatus)
@@ -109,6 +111,9 @@ export default function App() {
     case 'focus':
       page = <Focus />
       break
+    case 'tasks':
+      page = <Tasks />
+      break
     case 'projects':
       page = <Projects id={route.id} />
       break
@@ -140,6 +145,9 @@ export default function App() {
         </a>
         <div className="row">
           {route.view !== 'focus' && <FocusPill />}
+          <a href="#/tasks" className="icon-btn" aria-label="All tasks">
+            <ListTodo size={20} />
+          </a>
           <a href="#/notes" className="icon-btn" aria-label="Notes">
             <NotebookPen size={20} />
           </a>
@@ -161,6 +169,7 @@ export default function App() {
       <TaskDrawer key={openTaskId ?? 'none'} />
       <CommandPalette />
       <Tour />
+      <ToastHost />
     </div>
   )
 }

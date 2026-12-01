@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { applyOp, dayKey, defaultSettings, seedData, type CheckIn, type Data, type FocusLog, type Note, type Op, type Project, type Settings, type Task } from '../shared/model.ts'
+import { applyOp, dayKey, defaultSettings, safeRepeat, seedData, type CheckIn, type Data, type FocusLog, type Note, type Op, type Project, type Settings, type Task } from '../shared/model.ts'
 
 export const uid = () => randomUUID().replace(/-/g, '').slice(0, 12)
 export const secret = (bytes = 32) => randomBytes(bytes).toString('base64url')
@@ -137,6 +137,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE tasks ADD COLUMN source TEXT;
   ALTER TABLE user_state ADD COLUMN hidden_external TEXT NOT NULL DEFAULT '[]';
   `,
+  // Repeating tasks.
+  `
+  ALTER TABLE tasks ADD COLUMN repeat TEXT;
+  `,
 ]
 
 /* ───────────── row mapping ───────────── */
@@ -172,6 +176,7 @@ const taskFromRow = (r: Row): Task => ({
   createdAt: num(r.created_at),
   doneAt: numOrNull(r.done_at),
   source: json<Task['source']>(r.source, null),
+  repeat: safeRepeat(json<unknown>(r.repeat, null)),
 })
 const projectFromRow = (r: Row): Project => ({
   id: str(r.id),
@@ -412,8 +417,8 @@ export class DB {
   private writeDiff(userId: string, a: Data, b: Data) {
     diff(a.tasks, b.tasks, (t) =>
       this.run(
-        `INSERT OR REPLACE INTO tasks (user_id, id, title, notes, status, project_id, energy, estimate, spent, steps, planned_for, big, due, left_off, rolled_over, created_at, done_at, source)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT OR REPLACE INTO tasks (user_id, id, title, notes, status, project_id, energy, estimate, spent, steps, planned_for, big, due, left_off, rolled_over, created_at, done_at, source, repeat)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         userId,
         str(t.id),
         str(t.title),
@@ -432,6 +437,7 @@ export class DB {
         num(t.createdAt, Date.now()),
         numOrNull(t.doneAt),
         t.source ? JSON.stringify(t.source) : null,
+        safeRepeat(t.repeat) ? JSON.stringify(safeRepeat(t.repeat)) : null,
       ),
       (id) => this.run('DELETE FROM tasks WHERE user_id = ? AND id = ?', userId, id),
     )

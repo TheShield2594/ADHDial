@@ -3,11 +3,13 @@ import { Coffee, Headphones, Maximize2, ParkingSquare, Pause, Play, Plus, Square
 import { useStore } from '../store'
 import { useUI } from '../lib/nav'
 import { fmtClock, remainingMs, useFocus } from '../lib/focus'
-import { celebrate, chime, noiseOn, startNoise, stopNoise } from '../lib/sound'
+import { chime, noiseOn, startNoise, stopNoise } from '../lib/sound'
 import { clockIn, dayKey, fmtMinutes } from '../lib/util'
 import { Checkbox } from '../components/TaskRow'
 import { Dialog } from '../components/Dialog'
 import { PageHelp } from '../components/Tour'
+import { completeTask } from '../lib/undo'
+import { askForNotifications, notify } from '../lib/notify'
 
 const PRESETS = [5, 10, 15, 20, 25, 45]
 
@@ -73,8 +75,8 @@ export function useFocusEngine() {
         if (f.phase === 'focus') logFocus(f.taskId, Math.round(f.total / 60_000), f.blockId ?? undefined)
         chime('end')
         f.complete()
-        if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-          new Notification(f.phase === 'focus' ? 'Focus block done 🎉' : 'Break’s over', { body: 'Come back to ADHDial when you’re ready.' })
+        if (document.hidden) {
+          void notify(f.phase === 'focus' ? 'Focus block done 🎉' : 'Break’s over', 'Come back to ADHDial when you’re ready.', { tag: 'adhdial-focus', hash: '#/focus' })
         }
       }
     }, 500)
@@ -86,7 +88,7 @@ export function Focus() {
   const f = useFocus()
   const tasks = useStore((s) => s.tasks)
   const settings = useStore((s) => s.settings)
-  const { toggleStep, addTask, completeTask, logFocus, updateTask } = useStore()
+  const { toggleStep, addTask, logFocus, updateTask } = useStore()
   const openTask = useUI((s) => s.openTask)
   const [, tick] = useState(0)
   const [minutes, setMinutes] = useState(settings.focusMinutes)
@@ -116,7 +118,7 @@ export function Focus() {
   const nextStep = task?.steps.find((s) => !s.done)
 
   const begin = (phase: 'focus' | 'break', m: number) => {
-    if ('Notification' in window && Notification.permission === 'default') void Notification.requestPermission()
+    askForNotifications()
     chime('start')
     f.start(phase, m)
   }
@@ -374,9 +376,7 @@ export function Focus() {
                     <button
                       className="btn"
                       onClick={() => {
-                        completeTask(task.id)
-                        updateTask(task.id, { leftOff: '' })
-                        celebrate(true)
+                        completeTask(task.id, { big: true, patch: { leftOff: '' } })
                         f.ack()
                         f.setTask(null)
                         setLeftOff('')

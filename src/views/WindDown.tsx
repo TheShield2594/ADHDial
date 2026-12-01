@@ -5,6 +5,7 @@ import { go } from '../lib/nav'
 import { celebrate } from '../lib/sound'
 import { dayKey, parseLines } from '../lib/util'
 import { PageHelp } from '../components/Tour'
+import { letGoTask } from '../lib/undo'
 
 /**
  * End-of-day shutdown ritual. Closing open loops lowers the "did I forget something?"
@@ -13,7 +14,7 @@ import { PageHelp } from '../components/Tour'
 export function WindDown() {
   const tasks = useStore((s) => s.tasks)
   const saved = useStore((s) => s.shutdowns[dayKey()])
-  const { rollOver, unplan, deleteTask, addTask, saveShutdown, updateTask } = useStore()
+  const { rollOver, unplan, addTask, saveShutdown, updateTask } = useStore()
   const [dump, setDump] = useState('')
   const [note, setNote] = useState(saved ?? '')
   const [done, setDone] = useState(false)
@@ -84,7 +85,7 @@ export function WindDown() {
                     >
                       Someday
                     </button>
-                    <button className="icon-btn subtle" aria-label="Let it go" title="Let it go" onClick={() => deleteTask(t.id)}>
+                    <button className="icon-btn subtle" aria-label="Let it go" title="Let it go" onClick={() => letGoTask(t.id)}>
                       <Trash2 size={15} />
                     </button>
                   </div>
