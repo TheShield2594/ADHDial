@@ -7,7 +7,7 @@ import { clockIn, dayKey, fmtMinutes } from '../lib/util'
 import { EnergyPicker } from './bits'
 import { Checkbox } from './TaskRow'
 import { blockTime, calendarReady } from '../lib/calendar'
-import { letGoTask } from '../lib/undo'
+import { letGoTask, setTaskStatus } from '../lib/undo'
 import { repeatLabel, type Repeat } from '../../shared/model'
 
 /** The common rhythms. Anything else (set by an assistant) still shows up as its own option. */
@@ -76,7 +76,7 @@ export function TaskDrawer() {
   const close = useUI((s) => s.openTask)
   const task = useStore((s) => s.tasks.find((t) => t.id === id))
   const projects = useStore((s) => s.projects).filter((p) => !p.archived)
-  const { updateTask, addStep, toggleStep, removeStep, planForToday, unplan, completeTask } = useStore()
+  const { updateTask, addStep, toggleStep, removeStep, planForToday, unplan } = useStore()
   const setFocusTask = useFocus((s) => s.setTask)
   const [step, setStep] = useState('')
   const [blocking, setBlocking] = useState(false)
@@ -228,9 +228,8 @@ export function TaskDrawer() {
               <label htmlFor="status">Where is it?</label>
               <select id="status" value={task.status} onChange={(e) => {
                   const status = e.target.value as Status
-                  // "Done" goes through completion (records when, ticks steps); anything else clears it.
-                  if (status === 'done') completeTask(task.id)
-                  else updateTask(task.id, { status, doneAt: null })
+                  // Done → completion with Undo; out of Done → reopening (takes a repeat copy back).
+                  setTaskStatus(task.id, status)
                 }}>
                 <option value="inbox">Brain dump (unsorted)</option>
                 <option value="next">Up next</option>

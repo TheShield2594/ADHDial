@@ -1,4 +1,4 @@
-import { useStore, type Task } from '../store'
+import { useStore, type Status, type Task } from '../store'
 import { toast } from './toast'
 import { celebrate } from './sound'
 import { prettyDay } from './util'
@@ -32,6 +32,18 @@ export function completeTask(id: string, opts: { big?: boolean; patch?: Partial<
   toast(back ? `Done: “${short(before.title)}”. It’s back ${back}.` : `Done: “${short(before.title)}”`, () =>
     s().reopenTask(id, { status: before.status, steps: Object.fromEntries(before.steps.map((x) => [x.id, x.done])), leftOff: before.leftOff }),
   )
+}
+
+/**
+ * Move a task to any status from a menu or a board. "Done" goes through completion (Undo toast,
+ * next copy of a repeating task); leaving "Done" goes through reopening (takes that copy back).
+ */
+export function setTaskStatus(id: string, status: Status) {
+  const t = s().tasks.find((x) => x.id === id)
+  if (!t || t.status === status) return
+  if (status === 'done') return completeTask(id)
+  if (t.status === 'done') return s().reopenTask(id, { status })
+  s().updateTask(id, { status })
 }
 
 export function deleteNote(id: string) {
