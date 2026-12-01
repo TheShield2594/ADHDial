@@ -3,7 +3,7 @@ import { existsSync, readFileSync, renameSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { freshExternal, normalize, safeDayStart, safeTimeZone, type Op } from '../shared/model.ts'
+import { freshExternal, normalize, safeDayStart, safeTimeZone, TRASH_MS, type Op } from '../shared/model.ts'
 import { parseOp } from '../shared/schema.ts'
 import { DB, secret, type Role, type User } from './db.ts'
 import {
@@ -28,6 +28,7 @@ import {
 import { ComposioHub, isApp } from './composio.ts'
 import { createMcpServer } from './mcp.ts'
 import { dayRange } from './time.ts'
+import { Push } from './push.ts'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 // Plain `npm start` should pick up .env just like docker compose does.
@@ -40,6 +41,12 @@ const VERSION = '1.1.1'
 
 const db = new DB(DATA_DIR)
 const hub = new ComposioHub(process.env.COMPOSIO_API_KEY, process.env.COMPOSIO_USER_PREFIX ?? 'adhdial')
+const push = new Push(db, {
+  publicKey: process.env.VAPID_PUBLIC_KEY || undefined,
+  privateKey: process.env.VAPID_PRIVATE_KEY || undefined,
+  subject: process.env.VAPID_SUBJECT || undefined,
+  publicUrl: process.env.PUBLIC_URL,
+})
 
 /**
  * First-run protection: until an admin exists, creating the first account needs a setup code
@@ -286,10 +293,55 @@ app.post('/api/ops', auth, (req, res) => {
   }
   try {
     for (const o of clean) if (o.type === 'importAll') o.args = { data: normalize(o.args?.data) }
+    // The 30-day window is the server's promise, so its clock decides it, never a device's.
+    const now = Date.now()
+    for (const o of clean) {
+      if ((o.type === 'deleteTask' || o.type === 'deleteNote') && typeof o.args.now === 'number') o.args = { ...o.args, now }
+      if (o.type === 'purgeTrash' && typeof o.args.before === 'number') o.args = { ...o.args, before: Math.min(o.args.before, now - TRASH_MS) }
+    }
     res.json(db.apply(req.user!.id, clean))
   } catch (e) {
     bad(res, (e as Error).message)
   }
+})
+
+/* ───────────── reminders (Web Push) ───────────── */
+
+const pushSub = (x: unknown) => {
+  const s = x as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null
+  const ok =
+    !!s &&
+    typeof s.endpoint === 'string' &&
+    s.endpoint.startsWith('https://') &&
+    s.endpoint.length < 2000 &&
+    typeof s.keys?.p256dh === 'string' &&
+    typeof s.keys?.auth === 'string' &&
+    s.keys.p256dh.length < 500 &&
+    s.keys.auth.length < 500
+  return ok ? { endpoint: s!.endpoint as string, keys: { p256dh: s!.keys!.p256dh as string, auth: s!.keys!.auth as string } } : null
+}
+
+/** The key a device subscribes with, and whether this device (by its endpoint) already is. */
+app.get('/api/push', auth, sessionOnly, (req, res) => {
+  const endpoint = typeof req.query.endpoint === 'string' ? req.query.endpoint : ''
+  res.json({ publicKey: push.publicKey, subscribed: !!endpoint && db.hasPushSub(req.user!.id, endpoint) })
+})
+app.post('/api/push/subscribe', auth, sessionOnly, async (req, res) => {
+  const s = pushSub(req.body?.subscription)
+  if (!s) return bad(res, 'That doesn’t look like a push subscription.')
+  // Push services are public hosts; never let a subscription point the server at its own network.
+  if (!(await push.allowed(s.endpoint))) return bad(res, 'That push address isn’t a public push service.')
+  db.addPushSub(req.user!.id, s, req.headers['user-agent'] ?? '')
+  res.json({ ok: true })
+})
+app.post('/api/push/unsubscribe', auth, sessionOnly, (req, res) => {
+  if (typeof req.body?.endpoint === 'string') db.removePushSub(req.body.endpoint, req.user!.id)
+  res.json({ ok: true })
+})
+app.post('/api/push/test', auth, sessionOnly, async (req, res) => {
+  if (limited(`push:${req.user!.id}`, 10)) return bad(res, 'That’s plenty of tests for now. Try again in a few minutes.', 429)
+  const sent = await push.send(req.user!.id, { title: 'Reminders are on 🌿', body: 'This is how they’ll look. Quiet, and only when you asked.', tag: 'adhdial-test', hash: '#/settings' })
+  res.json({ sent })
 })
 
 /* ───────────── integrations ───────────── */
@@ -427,7 +479,23 @@ function legacyData() {
   }
 }
 
-setInterval(() => db.pruneSessions(), 3600_000).unref()
+/** Recently let go keeps things for 30 days, then they're gone for good. */
+function purgeTrash() {
+  const before = Date.now() - TRASH_MS
+  for (const uid of db.usersWithOldTrash(before)) {
+    try {
+      db.apply(uid, [{ type: 'purgeTrash', args: { before } }])
+    } catch (e) {
+      console.error('Clearing out let-go items failed', e)
+    }
+  }
+}
+purgeTrash()
+push.start()
+setInterval(() => {
+  db.pruneSessions()
+  purgeTrash()
+}, 3600_000).unref()
 
 const httpServer = app.listen(PORT, HOST, () => {
   console.log(`ADHDial ${VERSION} on http://${HOST}:${PORT}  ·  MCP at /mcp  ·  database in ${DATA_DIR}`)

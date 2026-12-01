@@ -9,8 +9,8 @@ It's a self-hosted, multi-user app with no ads or tracking. Each person signs in
 | | |
 |---|---|
 | **Today** | A daily energy and mood check-in, a **Big 3** for the day, *Pick for me*, the total planned time as a real finish time, a gentle overload warning, and a note from yesterday-you. Drag tasks into your own order, or switch to a **timeline** that slots today's tasks between calendar events, with a "now" line and a gentle note about what won't fit. |
-| **Brain Dump** | ⌘K / Ctrl+K from anywhere. Paste a messy list and each line becomes an item. Sort later, one item at a time: Today · Up next · Someday · It's a note · Let it go. |
-| **Focus** | A visual time dial, tiny-step checklist, 2-minute wrap-up chime, thought parking lot, brown noise, focus buddy, and a "where I left off" breadcrumb. The timer keeps running on every page. |
+| **Brain Dump** | ⌘K / Ctrl+K from anywhere. Paste a messy list and each line becomes an item, or tap the mic and talk: each pause becomes its own item. Share text or a link from any app to ADHDial and it lands here. Long-press the installed app's icon for *Brain dump*, *Start focus* or *Today*. Sort later, one item at a time: Today · Up next · Someday · It's a note · Let it go. |
+| **Focus** | A visual time dial, tiny-step checklist, 2-minute wrap-up chime, thought parking lot, brown noise, focus buddy, and a "where I left off" breadcrumb. The timer keeps running on every page and syncs across devices: start it on the laptop, pause or stop it from the phone. |
 | **All tasks** | Every task in one place, including Someday and project-less ones. Filter by the time and energy you have right now ("I have 15 min, low battery"). |
 | **Projects** | A kanban board per project (Ideas → Up next → Doing → Done) with a *Doing* limit and a "Why this matters" banner. Cards can be put in your own order within a column. |
 | **Waiting on…** | Park a task that's someone else's move ("Sam's numbers") with a check-back date. It stays out of *Pick for me* and the Big 3, and comes back to Today on that date. |
@@ -19,6 +19,8 @@ It's a self-hosted, multi-user app with no ads or tracking. Each person signs in
 | **Wind Down** | An end-of-day shutdown ritual that closes open loops and leaves a note for tomorrow. |
 | **Weekly review** | About ten minutes, once a week: the week's wins, Someday (keep or let go), each project's why and next step, what keeps being carried, and what next week is about. An optional nudge on a day you choose; never a streak. |
 | **Repeats & undo** | Tasks can repeat (daily, weekdays, weekly, every 2 weeks, monthly, or a custom rhythm such as every 3 days or Mon + Thu). "After I finish" counts the next date from completion, for chores like watering plants. Tick one off and a fresh copy comes back on its next date; missed ones are skipped, never piled up. Completing or letting go of anything shows an **Undo** toast instead of an "are you sure?" box. |
+| **Reminders** | Opt-in push notifications that arrive even when the app is closed: a focus block or break ending, a morning heads-up about what's due today, "Ready to pick today's three?", and a Wind Down nudge, each at an hour you choose, with quiet hours. Turned on per device in **Settings → Reminders**. |
+| **Recently let go** | Tasks and notes you let go of stay in **Settings → Recently let go** for 30 days, so changing your mind the next day costs one tap. |
 | **Settings** | Light, dark or auto theme, **Calm mode**, timer defaults, limits, and JSON backup and restore. |
 
 The reasoning and evidence behind each feature (including where the evidence is weak) are in **[RESEARCH.md](./RESEARCH.md)**.
@@ -54,6 +56,8 @@ npm start                   # reads .env, → http://localhost:8787, prints the 
 **Development** uses two terminals: `npm run dev:server` (API + MCP on :8787, localhost only) and `npm run dev` (app on :5173, which proxies to the server).
 
 To reach it from a phone and from Grok, the server needs a public HTTPS address. Put it behind something like Cloudflare Tunnel, Tailscale Funnel, Caddy, or a small VPS or Fly.io/Railway app. On the phone, open that address and choose **Add to Home Screen**.
+
+**Reminders** need HTTPS (browsers only allow push on secure origins) and outbound access from the server to the browsers' push services. The server makes its own VAPID key pair on first start and keeps it in the database; see `.env.example` to bring your own. On iPhone and iPad, push works only once ADHDial is added to the Home Screen.
 
 If the reverse proxy isn't on the same machine (for example, it reaches Docker over a bridge network), set `TRUST_PROXY` to the proxy's address so login rate limiting sees real client IPs.
 

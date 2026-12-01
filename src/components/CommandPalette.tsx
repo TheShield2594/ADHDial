@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, Compass, CornerDownLeft, FileText, Inbox, ListTodo, Search, X } from 'lucide-react'
+import { ArrowRight, Compass, CornerDownLeft, FileText, Inbox, ListTodo, Mic, MicOff, Search, X } from 'lucide-react'
 import { useStore } from '../store'
 import { go, useUI, type View } from '../lib/nav'
 import { startTour } from '../lib/tour'
+import { useDictation } from '../lib/voice'
 
 type Item =
   | { kind: 'capture'; key: string; label: string }
@@ -43,6 +44,7 @@ export function CommandPalette() {
   const [flash, setFlash] = useState('')
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const mic = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLUListElement>(null)
   const opener = useRef<Element | null>(null)
 
@@ -69,6 +71,21 @@ export function CommandPalette() {
   }, [open])
 
   useEffect(() => () => void (flashTimer.current && clearTimeout(flashTimer.current)), [])
+
+  const caught = (label: string) => {
+    setFlash(`Caught it: “${label}”`)
+    if (flashTimer.current) clearTimeout(flashTimer.current)
+    flashTimer.current = setTimeout(() => setFlash(''), 1600)
+  }
+  // Voice dump: every pause is captured straight into the brain dump, no Enter needed.
+  const voice = useDictation((line) => {
+    addTask({ title: line, status: 'inbox' })
+    caught(line)
+  })
+  const stopVoice = voice.stop
+  useEffect(() => {
+    if (!open) stopVoice()
+  }, [open, stopVoice])
 
   // Make the rest of the page inert while the palette is open.
   useEffect(() => {
@@ -116,9 +133,7 @@ export function CommandPalette() {
     switch (it.kind) {
       case 'capture':
         addTask({ title: it.label, status: 'inbox' })
-        setFlash(`Caught it: “${it.label}”`)
-        if (flashTimer.current) clearTimeout(flashTimer.current)
-        flashTimer.current = setTimeout(() => setFlash(''), 1600)
+        caught(it.label)
         setQ('')
         setSelKey(null)
         if (!keepOpen) close()
@@ -158,7 +173,7 @@ export function CommandPalette() {
             ref={input}
             autoFocus
             value={q}
-            placeholder="Dump a thought, or search…"
+            placeholder={voice.listening ? voice.interim || 'Listening… each pause is one thought' : 'Dump a thought, or search…'}
             role="combobox"
             aria-expanded="true"
             aria-controls="palette-results"
@@ -180,7 +195,11 @@ export function CommandPalette() {
                 close()
               } else if (e.key === 'ArrowDown') move(1)
               else if (e.key === 'ArrowUp') move(-1)
-              else if (e.key === 'Tab') e.preventDefault() // the input is the only stop; keep focus here
+              else if (e.key === 'Tab') {
+                // Focus stays in the palette: Tab moves between the box and the mic.
+                e.preventDefault()
+                mic.current?.focus()
+              }
               else if (e.key === 'Enter') {
                 e.preventDefault()
                 // Shift+Enter = rapid-fire capture: keep the box open for the next thought
@@ -188,12 +207,36 @@ export function CommandPalette() {
               }
             }}
           />
+          {voice.supported && (
+            <button
+              ref={mic}
+              className={`icon-btn subtle mic ${voice.listening ? 'on' : ''}`}
+              onClick={() => {
+                voice.toggle()
+                input.current?.focus()
+              }}
+              aria-pressed={voice.listening}
+              aria-label={voice.listening ? 'Stop voice dump' : 'Voice dump: talk, and each pause is captured'}
+              title={voice.listening ? 'Stop listening' : 'Talk it out'}
+              onKeyDown={(e) => {
+                if (e.key === 'Tab') {
+                  e.preventDefault()
+                  input.current?.focus()
+                } else if (e.key === 'Escape') {
+                  e.stopPropagation()
+                  close()
+                }
+              }}
+            >
+              {voice.listening ? <MicOff size={16} /> : <Mic size={16} />}
+            </button>
+          )}
           <button className="icon-btn subtle" onClick={close} aria-label="Close" tabIndex={-1}>
             <X size={16} />
           </button>
         </div>
-        <div role="status" aria-live="polite" className={flash ? 'palette-flash' : 'sr-only'}>
-          {flash && `✓ ${flash}`}
+        <div role="status" aria-live="polite" className={flash || voice.problem ? 'palette-flash' : 'sr-only'}>
+          {flash ? `✓ ${flash}` : voice.problem}
         </div>
         <ul className="palette-list" id="palette-results" role="listbox" aria-label="Results" ref={list}>
           {items.map((it) => {

@@ -383,3 +383,90 @@ test('new settings are kept in range', () => {
   assert.equal(emptyData().settings.focusNudge, false, 'cues are off by default')
   assert.equal(emptyData().settings.timeAnchor, 0)
 })
+
+test('let go: kept in Recently let go for 30 days, restorable, never re-added', () => {
+  const d0 = run(emptyData(),
+    { type: 'addTask', args: { id: 't', now: 1, draft: { title: 'Laundry', status: 'next' } } },
+    { type: 'addNote', args: { id: 'n', now: 1, note: { title: 'Idea' } } })
+  const gone = run(d0, { type: 'deleteTask', args: { id: 't', now: 1000 } }, { type: 'deleteNote', args: { id: 'n', now: 2000 } })
+  assert.equal(gone.tasks.length, 0, 'hidden from every list')
+  assert.equal(gone.trash.tasks[0].deletedAt, 1000)
+  assert.equal(gone.trash.notes[0].id, 'n')
+  assert.equal(run(gone, { type: 'addTask', args: { id: 't', now: 1, draft: { title: 'Laundry' } } }).tasks.length, 0, 'a retried add never brings it back')
+
+  const back = run(gone, { type: 'undeleteTask', args: { id: 't' } }, { type: 'undeleteNote', args: { id: 'n' } })
+  assert.deepEqual(back.tasks, d0.tasks, 'restored exactly, without its let-go time')
+  assert.deepEqual(back.notes, d0.notes)
+  assert.equal(back.trash.tasks.length + back.trash.notes.length, 0)
+
+  const withProject = run(emptyData(), { type: 'addProject', args: { id: 'p', now: 1, project: { name: 'Home' } } }, { type: 'addTask', args: { id: 'pt', now: 1, draft: { title: 'In it', projectId: 'p' } } })
+  const orphan = run(withProject, { type: 'deleteTask', args: { id: 'pt', now: 5 } }, { type: 'deleteProject', args: { id: 'p' } }, { type: 'undeleteTask', args: { id: 'pt' } })
+  assert.equal(orphan.tasks[0].projectId, null, 'its project went while it was away: back without one')
+  const undo = run(gone, { type: 'restoreTask', args: { task: d0.tasks[0] } })
+  assert.equal(undo.trash.tasks.length, 0, 'Undo takes it out of the trash too')
+
+  assert.equal(run(d0, { type: 'deleteTask', args: { id: 't', forever: true } }).trash.tasks.length, 0, 'forever skips the trash')
+  assert.equal(run(d0, { type: 'deleteTask', args: { id: 't' } }).trash.tasks.length, 0, 'older clients without a time still delete')
+
+  const purged = run(gone, { type: 'purgeTrash', args: { before: 1500 } })
+  assert.equal(purged.trash.tasks.length, 0, 'older than the cut-off: gone')
+  assert.equal(purged.trash.notes.length, 1, 'newer: kept')
+  assert.equal(run(purged, { type: 'purgeTrash', args: { before: 1500 } }), purged, 'nothing to clear is a no-op')
+  assert.equal(run(gone, { type: 'purgeTrash', args: { ids: ['n'] } }).trash.notes.length, 0, 'clear one away now')
+
+  const n = normalize({ tasks: [], projects: [], notes: [], trash: { tasks: [{ id: 'x', title: 'y', deletedAt: 5 }, { id: 'z', title: 'no time' }], notes: 'junk' } })
+  assert.equal(n.trash.tasks.length, 1)
+  assert.equal(n.trash.tasks[0].status, 'next', 'trashed tasks are normalized too')
+  assert.deepEqual(n.trash.notes, [])
+})
+
+test('focus timer: shared ops agree on every device', () => {
+  const M = 60_000
+  const T = 1_800_000_000_000
+  let d = run(emptyData(), { type: 'setFocusTask', args: { taskId: 't' } })
+  assert.equal(d.focus.taskId, 't', 'a task can be chosen before starting')
+  d = run(d, { type: 'startFocus', args: { phase: 'focus', minutes: 20, now: T, blockId: 'b1' } })
+  assert.deepEqual([d.focus.phase, d.focus.endsAt, d.focus.blockId, d.focus.runStart], ['focus', T + 20 * M, 'b1', T])
+  assert.equal(run(d, { type: 'startFocus', args: { phase: 'focus', minutes: 20, now: T + 5, blockId: 'b1' } }), d, 'starting the same block twice is one start')
+  assert.equal(run(d, { type: 'setFocusTask', args: { taskId: 'x' } }).focus.taskId, 't', 'a running block keeps its task')
+
+  d = run(d, { type: 'pauseFocus', args: { now: T + 5 * M } })
+  assert.deepEqual([d.focus.endsAt, d.focus.pausedLeft], [null, 15 * M])
+  d = run(d, { type: 'resumeFocus', args: { now: T + 6 * M } }, { type: 'extendFocus', args: { minutes: 5 } })
+  assert.equal(d.focus.endsAt, T + 26 * M)
+  assert.equal(d.focus.runStart, T, 'a short pause keeps the run going')
+
+  assert.equal(run(d, { type: 'finishFocus', args: { endsAt: T + 21 * M, now: T + 21 * M } }), d, 'an end time that was extended since is not a finish')
+  const done = run(d, { type: 'finishFocus', args: { endsAt: T + 26 * M, now: T + 26 * M } })
+  assert.equal(done.focus.phase, 'idle')
+  assert.deepEqual(done.focus.ended, { phase: 'focus', at: T + 26 * M }, 'remembers what ended, for the other devices')
+  const late = run(d, { type: 'finishFocus', args: { endsAt: T + 26 * M, now: T + 300 * M } })
+  assert.equal(late.focus.lastFocusAt, T + 26 * M, 'noticed hours later, it still ended when its time ran out')
+  assert.equal(run(late, { type: 'startFocus', args: { phase: 'focus', minutes: 10, now: T + 302 * M, blockId: 'bL' } }).focus.runStart, T + 302 * M, 'so a block much later starts a new run')
+  assert.equal(run(d, { type: 'stopFocus', args: { now: T + 300 * M } }).focus.lastFocusAt, T + 26 * M, 'stopped after it ran out: same')
+  assert.equal(done.focus.taskId, 't', 'the task stays chosen for the next block')
+  assert.equal(run(done, { type: 'finishFocus', args: { endsAt: T + 26 * M, now: T + 26 * M } }), done, 'two devices finishing is one finish')
+
+  const next = run(done, { type: 'startFocus', args: { phase: 'focus', minutes: 10, now: T + 30 * M, blockId: 'b2' } })
+  assert.equal(next.focus.runStart, T, 'a block soon after the last one continues the run')
+  const later = run(done, { type: 'startFocus', args: { phase: 'focus', minutes: 10, now: T + 60 * M, blockId: 'b3' } })
+  assert.equal(later.focus.runStart, T + 60 * M, 'after a real break a new run begins')
+  const brk = run(next, { type: 'stopFocus', args: { now: T + 31 * M } }, { type: 'startFocus', args: { phase: 'break', minutes: 5, now: T + 31 * M } })
+  assert.deepEqual([brk.focus.phase, brk.focus.blockId], ['break', 'b2'])
+
+  assert.equal(normalize({ tasks: [], projects: [], notes: [], focus: { phase: 'focus', endsAt: 'soon' } }).focus.phase, 'idle', 'a broken timer from a backup is idle')
+  assert.equal(normalize({ tasks: [], projects: [], notes: [] }).focus.phase, 'idle')
+})
+
+test('shared from another app: straight into the brain dump, link kept in the notes', async () => {
+  const { sharedDraft } = await import('../shared/model.ts')
+  assert.deepEqual(sharedDraft({ title: 'A good article', url: 'https://ex.com/a' }), { title: 'A good article', status: 'inbox', notes: 'https://ex.com/a' })
+  assert.deepEqual(sharedDraft({ text: 'Read this later https://ex.com/b' }), { title: 'Read this later', status: 'inbox', notes: 'https://ex.com/b' }, 'a link inside the text is found')
+  assert.deepEqual(sharedDraft({ text: 'https://ex.com/c' }), { title: 'https://ex.com/c', status: 'inbox', notes: '' }, 'just a link is its own title')
+  assert.deepEqual(sharedDraft({ text: 'Milk\nEggs' }), { title: 'Milk', status: 'inbox', notes: 'Eggs' })
+  assert.equal(sharedDraft({ title: ' ', text: '' }), null, 'nothing shared, nothing added')
+  const long = 'word '.repeat(200).trim()
+  const d = sharedDraft({ text: long })
+  assert.ok(d.title.length <= 300 && d.title.endsWith('…'))
+  assert.equal(d.notes, long, 'a shortened title keeps the whole text in the notes')
+})

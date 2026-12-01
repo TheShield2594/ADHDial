@@ -15,6 +15,8 @@
   },
   "dependencies": {
     "@composio/core": "^0.32.0",
+    "@fontsource-variable/bricolage-grotesque": "^5.3.0",
+    "@fontsource/atkinson-hyperlegible": "^5.3.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "canvas-confetti": "^1.9.4",
     "express": "^5.3.0",
@@ -22,6 +24,7 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "tsx": "^4.23.15",
+    "web-push": "^4.0.0",
     "zod": "^4.6.7",
     "zustand": "^5.1.0"
   },
@@ -32,6 +35,7 @@
     "@types/node": "^26.6.11",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
+    "@types/web-push": "^3.6.4",
     "@vitejs/plugin-react": "^4.4.1",
     "eslint": "^9.25.0",
     "eslint-plugin-react-hooks": "^5.2.0",

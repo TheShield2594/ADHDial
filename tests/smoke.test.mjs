@@ -330,3 +330,77 @@ test('plan for any day and snooze: stored in the database and over MCP', async (
   assert.equal(rows.s2.snoozed_until, null, 'planning it again ends the snooze')
   db.close()
 })
+
+test('let go: the server clock decides the 30 days, never a device', async () => {
+  const a = agent()
+  assert.equal((await a('/api/auth/login', { method: 'POST', body: { email: 'a@x.com', password: 'password123' } })).status, 200)
+  const ops = (...list) => a('/api/ops', { method: 'POST', body: { ops: list } })
+  const before = Date.now()
+  await ops(
+    { type: 'addTask', args: { id: 'skew', now: 40, draft: { title: 'Skewed clock', status: 'next' } } },
+    { type: 'deleteTask', args: { id: 'skew', now: 5 } }, // a clock years behind
+  )
+  const t = (await a('/api/state')).body.data.trash.tasks.find((x) => x.id === 'skew')
+  assert.ok(t.deletedAt >= before, 'stamped with the server’s time')
+  await ops({ type: 'purgeTrash', args: { before: Date.now() + 365 * 86_400_000 } }) // a clock a year ahead
+  assert.ok((await a('/api/state')).body.data.trash.tasks.some((x) => x.id === 'skew'), 'a device can’t clear out what is still inside the 30 days')
+})
+
+test('let go: kept in the database for 30 days and restorable after a reload', async () => {
+  const a = agent()
+  assert.equal((await a('/api/auth/login', { method: 'POST', body: { email: 'a@x.com', password: 'password123' } })).status, 200)
+  const ops = (...list) => a('/api/ops', { method: 'POST', body: { ops: list } })
+  await ops(
+    { type: 'addTask', args: { id: 'trash1', now: 30, draft: { title: 'Let me go', status: 'next' } } },
+    { type: 'addNote', args: { id: 'trashn', now: 30, note: { title: 'Old note' } } },
+    { type: 'deleteTask', args: { id: 'trash1', now: Date.now() } },
+    { type: 'deleteNote', args: { id: 'trashn', now: 5 } },
+  )
+  const db = new DatabaseSync(path.join(dir, 'adhdial.db'))
+  assert.ok(db.prepare("SELECT deleted_at FROM tasks WHERE id = 'trash1'").get().deleted_at > 0, 'kept, marked as let go')
+  db.close()
+  const s = (await a('/api/state')).body.data
+  assert.ok(!s.tasks.some((t) => t.id === 'trash1'), 'not in any list')
+  assert.equal(s.trash.tasks.find((t) => t.id === 'trash1').title, 'Let me go')
+  await ops({ type: 'undeleteTask', args: { id: 'trash1' } })
+  const s2 = (await a('/api/state')).body.data
+  assert.ok(s2.tasks.some((t) => t.id === 'trash1'), 'restored')
+  // "Clear away now" removes it for good.
+  await ops({ type: 'purgeTrash', args: { ids: ['trashn'] } })
+  const db2 = new DatabaseSync(path.join(dir, 'adhdial.db'))
+  assert.equal(db2.prepare("SELECT COUNT(*) AS n FROM notes WHERE id = 'trashn'").get().n, 0)
+  db2.close()
+})
+
+test('focus timer: one device starts it, another sees and stops it', async () => {
+  const laptop = agent()
+  const phone = agent()
+  for (const a of [laptop, phone]) assert.equal((await a('/api/auth/login', { method: 'POST', body: { email: 'a@x.com', password: 'password123' } })).status, 200)
+  const now = Date.now()
+  await laptop('/api/ops', { method: 'POST', body: { ops: [{ type: 'startFocus', args: { phase: 'focus', minutes: 20, now, blockId: 'blk' } }] } })
+  const seen = (await phone('/api/state')).body.data.focus
+  assert.equal(seen.phase, 'focus')
+  assert.equal(seen.endsAt, now + 20 * 60_000)
+  assert.equal((await phone('/api/ops', { method: 'POST', body: { ops: [{ type: 'pauseFocus', args: { now: 'later' } }] } })).status, 400, 'bad timer ops are refused')
+  await phone('/api/ops', { method: 'POST', body: { ops: [{ type: 'stopFocus', args: { now: now + 60_000 } }] } })
+  const db = new DatabaseSync(path.join(dir, 'adhdial.db'))
+  const row = db.prepare('SELECT focus FROM user_state LIMIT 1').all().map((r) => JSON.parse(r.focus ?? 'null')).find((f) => f?.blockId === 'blk')
+  db.close()
+  assert.equal(row.phase, 'idle', 'stored in the database')
+  assert.equal((await laptop('/api/state')).body.data.focus.phase, 'idle')
+})
+
+test('reminders: subscribing checks the subscription and stays with its account', async () => {
+  const a = agent()
+  assert.equal((await a('/api/auth/login', { method: 'POST', body: { email: 'a@x.com', password: 'password123' } })).status, 200)
+  const info = await a('/api/push')
+  assert.equal(info.status, 200)
+  assert.ok(info.body.publicKey.length > 80)
+  const sub = (endpoint) => ({ subscription: { endpoint, keys: { p256dh: 'BAbc', auth: 'xyz' } } })
+  for (const bad of ['http://push.example.com/x', 'https://localhost/x', 'https://127.0.0.1/x', 'https://10.0.0.5/x', 'https://router/x'])
+    assert.equal((await a('/api/push/subscribe', { method: 'POST', body: sub(bad) })).status, 400, `refused: ${bad}`)
+  // A name that doesn't resolve to a public address is refused too (resolution is unit-tested with a fake resolver).
+  assert.equal((await a('/api/push/subscribe', { method: 'POST', body: sub('https://push.adhdial.invalid/x') })).status, 400)
+  assert.equal((await a('/api/push?endpoint=https%3A%2F%2Fpush.adhdial.invalid%2Fx')).body.subscribed, false)
+  assert.equal((await a('/api/ops', { method: 'POST', body: { ops: [{ type: 'updateSettings', args: { patch: { remindDueAt: 25 } } }] } })).status, 400, 'hours are checked')
+})

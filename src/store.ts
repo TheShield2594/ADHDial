@@ -7,6 +7,7 @@ import {
   enqueueOp,
   normalize,
   seedData,
+  TRASH_MS,
   type CheckIn,
   type Data,
   type Draft,
@@ -34,7 +35,13 @@ export interface Account {
 interface Actions {
   addTask: (d: Draft) => string
   updateTask: (id: string, patch: Partial<Task>) => void
-  deleteTask: (id: string) => void
+  /** Into Recently let go (restorable for 30 days), or gone at once with `forever` */
+  deleteTask: (id: string, forever?: boolean) => void
+  /** Back from Recently let go */
+  undeleteTask: (id: string) => void
+  undeleteNote: (id: string) => void
+  /** Clear Recently let go: these items, or everything older than 30 days */
+  purgeTrash: (ids?: string[]) => void
   /** Undo helpers: put something back exactly as it was */
   restoreTask: (task: Task) => void
   restoreNote: (note: Note) => void
@@ -69,7 +76,7 @@ interface Actions {
 
   addNote: (n?: Partial<Note>) => string
   updateNote: (id: string, patch: Partial<Note>) => void
-  deleteNote: (id: string) => void
+  deleteNote: (id: string, forever?: boolean) => void
 
   checkIn: (c: CheckIn) => void
   /** `blockId` identifies the focus block, so logging it twice (retry, two tabs) counts once. */
@@ -79,7 +86,11 @@ interface Actions {
   updateSettings: (s: Partial<Settings>) => void
   finishOnboarding: (name: string) => void
   importAll: (data: unknown) => boolean
+  /** The shared focus timer (see lib/focus.ts, which wraps these) */
+  focusOp: (op: FocusOp) => void
 }
+
+export type FocusOp = Extract<Op, { type: 'startFocus' | 'pauseFocus' | 'resumeFocus' | 'extendFocus' | 'stopFocus' | 'finishFocus' | 'setFocusTask' }>
 
 interface State extends Data, Actions {
   syncStatus: SyncStatus
@@ -114,6 +125,8 @@ const pickData = (s: Data): Data => ({
   onboarded: s.onboarded,
   hiddenExternal: s.hiddenExternal,
   reviews: s.reviews,
+  trash: s.trash,
+  focus: s.focus,
 })
 
 export const useStore = create<State>()(
@@ -139,7 +152,15 @@ export const useStore = create<State>()(
           return id
         },
         updateTask: (id, patch) => dispatch({ type: 'updateTask', args: { id, patch } }),
-        deleteTask: (id) => dispatch({ type: 'deleteTask', args: { id } }),
+        deleteTask: (id, forever) => dispatch({ type: 'deleteTask', args: { id, ...(forever ? { forever } : { now: now() }) } }),
+        undeleteTask: (id) => dispatch({ type: 'undeleteTask', args: { id } }),
+        undeleteNote: (id) => dispatch({ type: 'undeleteNote', args: { id } }),
+        purgeTrash: (ids) => {
+          const before = now() - TRASH_MS
+          const t = get().trash
+          const due = ids ? ids.length > 0 : [...t.tasks, ...t.notes].some((x) => x.deletedAt < before)
+          if (due) dispatch({ type: 'purgeTrash', args: ids ? { ids } : { before } })
+        },
         restoreTask: (task) => dispatch({ type: 'restoreTask', args: { task } }),
         restoreNote: (note) => dispatch({ type: 'restoreNote', args: { note } }),
         restoreProject: (project, taskIds) => dispatch({ type: 'restoreProject', args: { project, taskIds } }),
@@ -180,7 +201,7 @@ export const useStore = create<State>()(
           return id
         },
         updateNote: (id, patch) => dispatch({ type: 'updateNote', args: { id, now: now(), patch } }),
-        deleteNote: (id) => dispatch({ type: 'deleteNote', args: { id } }),
+        deleteNote: (id, forever) => dispatch({ type: 'deleteNote', args: { id, ...(forever ? { forever } : { now: now() }) } }),
 
         checkIn: (checkIn) => dispatch({ type: 'checkIn', args: { day: today(), checkIn } }),
         logFocus: (taskId, minutes, blockId) => dispatch({ type: 'logFocus', args: { id: blockId ?? uid(), taskId, minutes, now: now() } }),
@@ -188,6 +209,7 @@ export const useStore = create<State>()(
         saveReview: (week, text) => dispatch({ type: 'saveReview', args: { week, text } }),
         updateSettings: (patch) => dispatch({ type: 'updateSettings', args: { patch } }),
         finishOnboarding: (name) => dispatch({ type: 'finishOnboarding', args: { name } }),
+        focusOp: (op) => dispatch(op),
         importAll: (data) => {
           try {
             dispatch({ type: 'importAll', args: { data: normalize(data) } })
@@ -200,10 +222,10 @@ export const useStore = create<State>()(
     },
     {
       name: 'adhdial-v1',
-      version: 6,
+      version: 8,
       partialize: (s) => ({ ...pickData(s), pending: s.pending, version: s.version, account: s.account }),
       migrate: (persisted) => {
-        // v1 had no timezone / pending / version, v4 no day-start hour, v5 no task order or waiting — normalize fills the gaps
+        // v1 had no timezone / pending / version, v4 no day-start hour, v5 no task order or waiting, v6 no trash, v7 no shared focus timer — normalize fills the gaps
         const p = persisted as Partial<State>
         try {
           return { ...normalize(p), pending: p.pending ?? [], version: p.version ?? 0, account: p.account ?? null } as unknown as State

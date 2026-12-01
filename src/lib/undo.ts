@@ -60,7 +60,7 @@ export function deleteNote(id: string) {
   const note = s().notes.find((n) => n.id === id)
   if (!note) return
   s().deleteNote(id)
-  toast(`Deleted “${short(note.title)}”`, () => s().restoreNote(note))
+  toast(`Let go of “${short(note.title)}”`, () => s().restoreNote(note))
 }
 
 export function deleteProject(id: string) {
@@ -76,11 +76,11 @@ export function taskToNote(id: string) {
   const task = s().tasks.find((t) => t.id === id)
   if (!task) return
   const noteId = s().addNote({ title: task.title, body: task.notes })
-  s().deleteTask(id)
+  s().deleteTask(id, true) // it lives on as the note, so nothing goes to Recently let go
   toast(`Moved “${short(task.title)}” to Notes`, () => {
     // An edited note is kept, so undoing never throws away something written since.
     const note = s().notes.find((n) => n.id === noteId)
-    if (note && note.title === task.title && note.body === task.notes) s().deleteNote(noteId)
+    if (note && note.title === task.title && note.body === task.notes) s().deleteNote(noteId, true)
     s().restoreTask(task)
   })
 }

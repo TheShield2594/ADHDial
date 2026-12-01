@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { applyOp, defaultSettings, logicalDay, safeRepeat, seedData, type CheckIn, type Data, type FocusLog, type Note, type Op, type Project, type Settings, type Task } from '../shared/model.ts'
+import { applyOp, cleanFocus, defaultSettings, idleFocus, logicalDay, safeRepeat, seedData, type CheckIn, type Data, type FocusLog, type Note, type Op, type Project, type Settings, type Task } from '../shared/model.ts'
 
 export const uid = () => randomUUID().replace(/-/g, '').slice(0, 12)
 export const secret = (bytes = 32) => randomBytes(bytes).toString('base64url')
@@ -161,7 +161,43 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE tasks ADD COLUMN snoozed_until TEXT;
   `,
+  // Recently let go: kept for 30 days, then purged.
+  `
+  ALTER TABLE tasks ADD COLUMN deleted_at INTEGER;
+  ALTER TABLE notes ADD COLUMN deleted_at INTEGER;
+  `,
+  // The focus timer, shared across devices.
+  `
+  ALTER TABLE user_state ADD COLUMN focus TEXT;
+  `,
+  // Reminders: push subscriptions per device, what was already sent, and the server's own keys.
+  `
+  CREATE TABLE push_subscriptions (
+    endpoint TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    user_agent TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX push_subscriptions_user ON push_subscriptions(user_id);
+  CREATE TABLE reminders_sent (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, key)
+  );
+  CREATE TABLE server_kv (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  `,
 ]
+
+export interface PushSub {
+  endpoint: string
+  keys: { p256dh: string; auth: string }
+}
 
 /* ───────────── row mapping ───────────── */
 
@@ -276,6 +312,9 @@ export class DB {
   }
   passwordHash = (id: string) => str(this.get('SELECT password_hash FROM users WHERE id = ?', id)?.password_hash)
   listUsers = () => this.all('SELECT * FROM users ORDER BY created_at').map(this.toUser)
+  /** People with something let go before `before`, which is due to be cleared out. */
+  usersWithOldTrash = (before: number) =>
+    this.all('SELECT user_id FROM tasks WHERE deleted_at < ? UNION SELECT user_id FROM notes WHERE deleted_at < ?', before, before).map((r) => str(r.user_id))
 
   createUser(u: { email: string; name: string; passwordHash: string; role: Role }, initial?: Data): User {
     const id = uid()
@@ -389,6 +428,36 @@ export class DB {
     }))
   revokeInvite = (id: string) => this.run('DELETE FROM invites WHERE id = ?', id)
 
+  /* ── server settings (VAPID keys) ── */
+
+  kvGet = (key: string) => strOrNull(this.get('SELECT value FROM server_kv WHERE key = ?', key)?.value)
+  kvSet = (key: string, value: string) => this.run('INSERT OR REPLACE INTO server_kv (key, value) VALUES (?,?)', key, value)
+
+  /* ── push subscriptions & reminders ── */
+
+  /** A device's subscription. The same endpoint signing in as someone else moves to them. */
+  addPushSub = (userId: string, s: PushSub, userAgent = '') =>
+    this.run(
+      'INSERT OR REPLACE INTO push_subscriptions (endpoint, user_id, p256dh, auth, user_agent, created_at) VALUES (?,?,?,?,?,?)',
+      s.endpoint,
+      userId,
+      s.keys.p256dh,
+      s.keys.auth,
+      userAgent.slice(0, 200),
+      Date.now(),
+    )
+  removePushSub = (endpoint: string, userId?: string) =>
+    userId ? this.run('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?', endpoint, userId) : this.run('DELETE FROM push_subscriptions WHERE endpoint = ?', endpoint)
+  pushSubs = (userId: string): PushSub[] =>
+    this.all('SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?', userId).map((r) => ({ endpoint: str(r.endpoint), keys: { p256dh: str(r.p256dh), auth: str(r.auth) } }))
+  hasPushSub = (userId: string, endpoint: string) => !!this.get('SELECT 1 AS x FROM push_subscriptions WHERE user_id = ? AND endpoint = ?', userId, endpoint)
+  pushUsers = () => this.all('SELECT DISTINCT user_id FROM push_subscriptions').map((r) => str(r.user_id))
+  /** True the first time this reminder is claimed, so each one is sent once (even across restarts). */
+  claimReminder = (userId: string, key: string) => this.run('INSERT OR IGNORE INTO reminders_sent (user_id, key, at) VALUES (?,?,?)', userId, key, Date.now()).changes > 0
+  /** Give a claim back when nothing was delivered, so a later tick can try again. */
+  releaseReminder = (userId: string, key: string) => this.run('DELETE FROM reminders_sent WHERE user_id = ? AND key = ?', userId, key)
+  pruneReminders = (before: number) => this.run('DELETE FROM reminders_sent WHERE at < ?', before)
+
   /* ── per-user data ── */
 
   load(userId: string): { data: Data; version: number } {
@@ -403,10 +472,14 @@ export class DB {
     for (const r of this.all('SELECT * FROM shutdowns WHERE user_id = ?', userId)) shutdowns[str(r.day)] = str(r.text)
     const reviews: Record<string, string> = {}
     for (const r of this.all('SELECT * FROM reviews WHERE user_id = ?', userId)) reviews[str(r.week)] = str(r.text)
+    const taskRows = this.all('SELECT * FROM tasks WHERE user_id = ? ORDER BY created_at DESC', userId)
+    const noteRows = this.all('SELECT * FROM notes WHERE user_id = ? ORDER BY updated_at DESC', userId)
+    const gone = (r: Row) => numOrNull(r.deleted_at) !== null
+    const byLetGo = (a: { deletedAt: number }, b: { deletedAt: number }) => b.deletedAt - a.deletedAt
     const data: Data = {
-      tasks: this.all('SELECT * FROM tasks WHERE user_id = ? ORDER BY created_at DESC', userId).map(taskFromRow),
+      tasks: taskRows.filter((r) => !gone(r)).map(taskFromRow),
       projects: this.all('SELECT * FROM projects WHERE user_id = ? ORDER BY created_at', userId).map(projectFromRow),
-      notes: this.all('SELECT * FROM notes WHERE user_id = ? ORDER BY updated_at DESC', userId).map(noteFromRow),
+      notes: noteRows.filter((r) => !gone(r)).map(noteFromRow),
       checkIns,
       focusLog: this.all('SELECT * FROM focus_log WHERE user_id = ? ORDER BY at', userId).map(
         (r): FocusLog => ({ id: str(r.id), taskId: strOrNull(r.task_id), minutes: num(r.minutes), at: num(r.at) }),
@@ -416,6 +489,11 @@ export class DB {
       onboarded: !!st.onboarded,
       hiddenExternal: json<string[]>(st.hidden_external, []),
       reviews,
+      trash: {
+        tasks: taskRows.filter(gone).map((r) => ({ ...taskFromRow(r), deletedAt: num(r.deleted_at) })).sort(byLetGo),
+        notes: noteRows.filter(gone).map((r) => ({ ...noteFromRow(r), deletedAt: num(r.deleted_at) })).sort(byLetGo),
+      },
+      focus: cleanFocus(json<unknown>(st.focus, null)),
     }
     const entry = { data, version: num(st.version) }
     this.cache.set(userId, entry)
@@ -452,10 +530,13 @@ export class DB {
    * That makes diffing cheap: anything not `===` to its old self gets written.
    */
   private writeDiff(userId: string, a: Data, b: Data) {
-    diff(a.tasks, b.tasks, (t) =>
+    // Let-go items live in the same tables, marked with `deleted_at`.
+    const allTasks = (d: Data): (Task & { deletedAt?: number })[] => (d.trash?.tasks.length ? [...d.tasks, ...d.trash.tasks] : d.tasks)
+    const allNotes = (d: Data): (Note & { deletedAt?: number })[] => (d.trash?.notes.length ? [...d.notes, ...d.trash.notes] : d.notes)
+    diff(allTasks(a), allTasks(b), (t) =>
       this.run(
-        `INSERT OR REPLACE INTO tasks (user_id, id, title, notes, status, project_id, energy, estimate, spent, steps, planned_for, big, due, left_off, rolled_over, created_at, done_at, source, repeat, carried_from, sort_order, waiting_on, follow_up, snoozed_until)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT OR REPLACE INTO tasks (user_id, id, title, notes, status, project_id, energy, estimate, spent, steps, planned_for, big, due, left_off, rolled_over, created_at, done_at, source, repeat, carried_from, sort_order, waiting_on, follow_up, snoozed_until, deleted_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         userId,
         str(t.id),
         str(t.title),
@@ -480,6 +561,7 @@ export class DB {
         str(t.waitingOn),
         strOrNull(t.followUp),
         strOrNull(t.snoozedUntil),
+        numOrNull(t.deletedAt),
       ),
       (id) => this.run('DELETE FROM tasks WHERE user_id = ? AND id = ?', userId, id),
     )
@@ -497,9 +579,9 @@ export class DB {
       ),
       (id) => this.run('DELETE FROM projects WHERE user_id = ? AND id = ?', userId, id),
     )
-    diff(a.notes, b.notes, (n) =>
+    diff(allNotes(a), allNotes(b), (n) =>
       this.run(
-        'INSERT OR REPLACE INTO notes (user_id, id, title, body, pinned, created_at, updated_at) VALUES (?,?,?,?,?,?,?)',
+        'INSERT OR REPLACE INTO notes (user_id, id, title, body, pinned, created_at, updated_at, deleted_at) VALUES (?,?,?,?,?,?,?,?)',
         userId,
         str(n.id),
         str(n.title),
@@ -507,6 +589,7 @@ export class DB {
         n.pinned ? 1 : 0,
         num(n.createdAt, Date.now()),
         num(n.updatedAt, Date.now()),
+        numOrNull(n.deletedAt),
       ),
       (id) => this.run('DELETE FROM notes WHERE user_id = ? AND id = ?', userId, id),
     )
@@ -528,12 +611,13 @@ export class DB {
     )
     if (a.settings !== b.settings || a.onboarded !== b.onboarded)
       this.run('UPDATE user_state SET settings = ?, onboarded = ? WHERE user_id = ?', JSON.stringify(b.settings), b.onboarded ? 1 : 0, userId)
+    if (a.focus !== b.focus && !shallowSame(a.focus, b.focus)) this.run('UPDATE user_state SET focus = ? WHERE user_id = ?', JSON.stringify(b.focus ?? idleFocus), userId)
     if (a.hiddenExternal !== b.hiddenExternal) this.run('UPDATE user_state SET hidden_external = ? WHERE user_id = ?', JSON.stringify(b.hiddenExternal ?? []), userId)
   }
 }
 
 function emptyish(): Data {
-  return { tasks: [], projects: [], notes: [], checkIns: {}, focusLog: [], shutdowns: {}, settings: { ...defaultSettings }, onboarded: false, hiddenExternal: [], reviews: {} }
+  return { tasks: [], projects: [], notes: [], checkIns: {}, focusLog: [], shutdowns: {}, settings: { ...defaultSettings }, onboarded: false, hiddenExternal: [], reviews: {}, trash: { tasks: [], notes: [] }, focus: idleFocus }
 }
 
 /** Same keys, and every value identical (`===`). */
@@ -567,7 +651,10 @@ function sameData(a: Data, b: Data): boolean {
     rec(a.checkIns, b.checkIns) &&
     rec(a.shutdowns, b.shutdowns) &&
     rec(a.reviews ?? {}, b.reviews ?? {}) &&
+    list(a.trash?.tasks ?? [], b.trash?.tasks ?? []) &&
+    list(a.trash?.notes ?? [], b.trash?.notes ?? []) &&
     shallowSame(a.settings, b.settings) &&
+    shallowSame(a.focus ?? idleFocus, b.focus ?? idleFocus) &&
     a.onboarded === b.onboarded
   )
 }

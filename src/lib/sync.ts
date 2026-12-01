@@ -1,3 +1,4 @@
+import { create } from 'zustand'
 import type { Data, Op } from '../../shared/model'
 import { emptyData, takeBatch } from '../../shared/model'
 import { getData, rebase, setInFlight, setOpListener, useStore, type Account } from '../store'
@@ -32,6 +33,13 @@ interface StateResponse {
 
 let info: ServerInfo | null = null
 export const serverInfo = () => info
+
+/**
+ * True once changes made now are sure to reach the server (or there's no server at all). Until
+ * then the app may show cached data, but anything done automatically (a share, a shortcut) waits.
+ */
+export const useSyncReady = create(() => ({ ready: false }))
+const markReady = () => !useSyncReady.getState().ready && useSyncReady.setState({ ready: true })
 
 export class ApiError extends Error {
   readonly status: number
@@ -220,16 +228,21 @@ let started = false
 export async function startSync() {
   info = await discover()
   if (!info) {
-    if (!useStore.getState().account) return void setStatus('local') // genuinely server-less
+    if (!useStore.getState().account) {
+      setStatus('local') // genuinely server-less
+      return markReady()
+    }
     // We've used a server before: it's just unreachable. Keep queueing edits and keep looking.
     setOpListener(() => {})
     setStatus('offline')
+    markReady()
     while (!info) {
       await new Promise((r) => setTimeout(r, 5000))
       info = await discover()
     }
   }
   setOpListener(onLocalOp)
+  markReady()
   if (useStore.getState().syncStatus !== 'offline') setStatus('connecting')
   await connectWithRetry()
   if (started) return

@@ -15,6 +15,7 @@ const text = z.string().max(100_000)
 const status = z.enum(STATUSES as [Status, ...Status[]])
 const energy = z.enum(ENERGIES as [Energy, ...Energy[]])
 const minutes = z.number().finite().min(0).max(100_000)
+const clockHour = z.number().int().min(0).max(23)
 
 const step = z.object({ id, text, done: z.boolean() })
 const source = z.object({ app: z.string().max(200), id: z.string().max(500), link: z.string().max(4000).optional() })
@@ -88,6 +89,12 @@ const settingsPatch = z
     anchorFrom: z.number().int().min(0).max(24),
     anchorTo: z.number().int().min(0).max(24),
     focusNudge: z.boolean(),
+    remindFocus: z.boolean(),
+    remindDueAt: clockHour.nullable(),
+    remindBigAt: clockHour.nullable(),
+    remindWindDownAt: clockHour.nullable(),
+    quietFrom: clockHour.nullable(),
+    quietTo: clockHour,
   })
   .partial()
 
@@ -97,8 +104,9 @@ const checkIn = z.object({ energy, mood: z.union([z.literal(1), z.literal(2), z.
 export const opArgs: { [K in OpType]: z.ZodType } = {
   addTask: z.object({ id, now: time, draft }),
   updateTask: z.object({ id, patch: taskPatch }),
-  deleteTask: z.object({ id }),
+  deleteTask: z.object({ id, now: time.optional(), forever: z.boolean().optional() }),
   restoreTask: z.object({ task: wholeTask }),
+  undeleteTask: z.object({ id }),
   completeTask: z.object({ id, now: time, today: day.optional(), nextId: id.optional() }),
   reopenTask: z.object({
     id,
@@ -124,8 +132,10 @@ export const opArgs: { [K in OpType]: z.ZodType } = {
 
   addNote: z.object({ id, now: time, note: z.object(noteFields).partial().optional() }),
   updateNote: z.object({ id, now: time, patch: z.object(noteFields).partial() }),
-  deleteNote: z.object({ id }),
+  deleteNote: z.object({ id, now: time.optional(), forever: z.boolean().optional() }),
   restoreNote: z.object({ note }),
+  undeleteNote: z.object({ id }),
+  purgeTrash: z.object({ before: time.optional(), ids: z.array(id).max(10_000).optional() }),
 
   checkIn: z.object({ day, checkIn }),
   logFocus: z.object({ id, taskId: id.nullable(), minutes: z.number().finite().min(0).max(1440), now: time }),
@@ -136,6 +146,14 @@ export const opArgs: { [K in OpType]: z.ZodType } = {
   hideExternal: z.object({ key: z.string().min(1).max(1000) }),
   // The whole dataset is checked (and repaired) by normalize() instead.
   importAll: z.object({ data: z.unknown() }),
+
+  startFocus: z.object({ phase: z.enum(['focus', 'break']), minutes: z.number().finite().min(1).max(600), now: time, blockId: id.optional() }),
+  pauseFocus: z.object({ now: time }),
+  resumeFocus: z.object({ now: time }),
+  extendFocus: z.object({ minutes: z.number().finite().min(1).max(120) }),
+  stopFocus: z.object({ now: time }),
+  finishFocus: z.object({ endsAt: time, now: time }),
+  setFocusTask: z.object({ taskId: id.nullable() }),
 }
 
 /** The op with clean arguments, or a short reason it was refused. */

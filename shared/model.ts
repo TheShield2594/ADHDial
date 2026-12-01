@@ -135,6 +135,38 @@ export interface FocusLog {
   at: number
 }
 
+export type FocusPhase = 'idle' | 'focus' | 'break'
+/**
+ * The running focus timer, shared by every device: start on the laptop, pause on the phone.
+ * Only what the timer is lives here; what a device shows (warnings, the "done" dialog, the
+ * parking lot) stays on that device.
+ */
+export interface FocusTimer {
+  phase: FocusPhase
+  /** The task the timer is for (chosen before starting; fixed while a focus block runs) */
+  taskId: string | null
+  /** Id of the current focus block: the focus log uses it, so two devices ending it count it once */
+  blockId: string | null
+  /** Epoch ms the current phase ends, while running */
+  endsAt: number | null
+  /** Ms left, while paused */
+  pausedLeft: number | null
+  /** Ms in the current phase */
+  total: number
+  /** When this unbroken run of focus began (blocks with only short gaps between them) */
+  runStart: number | null
+  /** The last moment a focus block was running, to tell a short gap from a real break */
+  lastFocusAt: number | null
+  /**
+   * The last phase that ran out, and when. The server sends its "block done" reminder from this
+   * too, so a device finishing the block first doesn't keep the reminder from the others.
+   */
+  ended: { phase: 'focus' | 'break'; at: number } | null
+}
+export const idleFocus: FocusTimer = { phase: 'idle', taskId: null, blockId: null, endsAt: null, pausedLeft: null, total: 0, runStart: null, lastFocusAt: null, ended: null }
+/** Focus blocks with gaps shorter than this between them (a quick break, a pause) count as one run. */
+export const RUN_GAP_MS = 10 * 60_000
+
 export type Scheme = 'ocean' | 'sand' | 'lavender'
 /** Which connected calendar gets time blocks. `auto`: Google when it's connected, else Outlook. */
 export type BlockCalendar = 'auto' | 'googlecalendar' | 'outlook'
@@ -170,7 +202,32 @@ export interface Settings {
   anchorTo: number
   /** After about 90 minutes of unbroken focus, a gentle "stand up, drink some water" */
   focusNudge: boolean
+  /*
+   * Reminders, sent as push notifications to devices she turned them on for (Settings →
+   * Reminders), so they arrive even when the app is closed. All opt-in; an hour is local time.
+   */
+  /** A focus block or break ended */
+  remindFocus: boolean
+  /** Hour for a morning heads-up about what's due today, or null for none */
+  remindDueAt: number | null
+  /** Hour for "Ready to pick today's three?", or null for none */
+  remindBigAt: number | null
+  /** Hour for a Wind Down reminder, or null for none */
+  remindWindDownAt: number | null
+  /** Do not disturb from this hour until `quietTo` (no scheduled reminders), or null for never */
+  quietFrom: number | null
+  quietTo: number
 }
+
+/** Something let go of: kept for {@link TRASH_DAYS} days so it can come back, then gone for good. */
+export type Trashed<T> = T & { deletedAt: number }
+export interface Trash {
+  tasks: Trashed<Task>[]
+  notes: Trashed<Note>[]
+}
+/** How long let-go tasks and notes can still be restored. */
+export const TRASH_DAYS = 30
+export const TRASH_MS = TRASH_DAYS * 86_400_000
 
 export interface Data {
   tasks: Task[]
@@ -185,6 +242,10 @@ export interface Data {
   hiddenExternal: string[]
   /** Weekly review: intentions for the week, keyed by that week's Monday (YYYY-MM-DD) */
   reviews: Record<string, string>
+  /** Recently let go: tasks and notes that can still be restored. Never shown in any other list. */
+  trash: Trash
+  /** The focus timer, so it follows her from device to device */
+  focus: FocusTimer
 }
 
 export type Draft = Partial<Omit<Task, 'id' | 'createdAt'>> & { title: string }
@@ -222,6 +283,12 @@ export const defaultSettings: Settings = {
   anchorFrom: 9,
   anchorTo: 17,
   focusNudge: false,
+  remindFocus: true,
+  remindDueAt: null,
+  remindBigAt: null,
+  remindWindDownAt: null,
+  quietFrom: 22,
+  quietTo: 7,
 }
 
 /* ───────────── dates ───────────── */
@@ -252,7 +319,22 @@ function cleanSettings(s: Settings): Settings {
     anchorFrom: safeHour(s.anchorFrom, defaultSettings.anchorFrom),
     anchorTo: safeHour(s.anchorTo, defaultSettings.anchorTo),
     focusNudge: !!s.focusNudge,
+    remindFocus: s.remindFocus !== false,
+    remindDueAt: safeClockHour(s.remindDueAt),
+    remindBigAt: safeClockHour(s.remindBigAt),
+    remindWindDownAt: safeClockHour(s.remindWindDownAt),
+    quietFrom: safeClockHour(s.quietFrom),
+    quietTo: safeClockHour(s.quietTo) ?? defaultSettings.quietTo,
   }
+}
+
+/** An hour on the clock, 0–23, or null. */
+export const safeClockHour = (h: unknown): number | null => (typeof h === 'number' && Number.isInteger(h) && h >= 0 && h <= 23 ? h : null)
+
+/** Is `hour` inside a quiet window from `from` until `to` (which may run past midnight)? */
+export function inQuietHours(hour: number, from: number | null, to: number): boolean {
+  if (from == null || from === to) return false
+  return from < to ? hour >= from && hour < to : hour >= from || hour < to
 }
 
 /** A valid IANA zone, or 'UTC'. Settings come from clients and backups, so never trust them blindly. */
@@ -490,6 +572,28 @@ export const externalDraft = (i: ExternalItem): Draft => ({
   source: { app: i.app, id: i.id, ...(i.link ? { link: i.link } : {}) },
 })
 
+/**
+ * Something shared to ADHDial from another app (the share sheet): straight into the brain dump,
+ * no questions. Apps put a link in `url`, in `text`, or both; the title is the first thing
+ * that reads like words, and anything else goes in the notes.
+ */
+export function sharedDraft(input: { title?: string | null; text?: string | null; url?: string | null }): Draft | null {
+  const clean = (v: string | null | undefined) => (typeof v === 'string' ? v.trim().slice(0, 10_000) : '')
+  const title = clean(input.title)
+  const text = clean(input.text)
+  let url = clean(input.url)
+  if (!url) url = text.match(/https?:\/\/\S+/)?.[0] ?? ''
+  const words = text.replace(url, '').trim()
+  const lines = words.split('\n').map((l) => l.trim()).filter(Boolean)
+  const head = title || lines[0] || url
+  if (!head) return null
+  const rest = title ? lines : lines.slice(1)
+  // A long title is shortened, so the whole of it is kept in the notes: nothing shared is lost.
+  const clipped = head.length > 300
+  const notes = [...(clipped ? [head] : []), ...rest, url && url !== head ? url : ''].filter(Boolean).join('\n')
+  return { title: clipped ? `${head.slice(0, 298)}…` : head, status: 'inbox', notes }
+}
+
 /* ───────────── factories ───────────── */
 
 export function newTask(id: string, now: number, d: Draft): Task {
@@ -532,6 +636,8 @@ export function emptyData(): Data {
     onboarded: false,
     hiddenExternal: [],
     reviews: {},
+    trash: { tasks: [], notes: [] },
+    focus: idleFocus,
   }
 }
 
@@ -596,11 +702,21 @@ export function carryCount(t: Task, today: string): number {
 /** Carried this many times, it's worth a gentle "break it down, park it, or let it go?" */
 export const CARRY_PROMPT_AT = 3
 
+const trashOf = (d: Data): Trash => d.trash ?? { tasks: [], notes: [] }
+const inTrash = (d: Data, kind: keyof Trash, id: string) => trashOf(d)[kind].some((x) => x.id === id)
+/** The item without its let-go time (anything restored is live again). */
+const strip = <T extends object>(x: T): T => {
+  const { deletedAt: _d, ...rest } = x as T & { deletedAt?: number }
+  void _d
+  return rest as T
+}
+
 export const ops = {
   // "add" ops are idempotent (same id twice = no-op), so a retried sync batch can't duplicate anything.
   // A draft kept from a connected app is also a no-op if that same email/task is already here.
   addTask: (d: Data, a: { id: string; now: number; draft: Draft }): Data =>
-    d.tasks.some((t) => t.id === a.id || (!!a.draft.source && externalKey(t.source) === externalKey(a.draft.source)))
+    // (also when it was let go since: a retried add must never bring it back)
+    d.tasks.some((t) => t.id === a.id || (!!a.draft.source && externalKey(t.source) === externalKey(a.draft.source))) || inTrash(d, 'tasks', a.id)
       ? d
       : { ...d, tasks: [newTask(a.id, a.now, a.draft), ...d.tasks] },
   updateTask: (d: Data, a: { id: string; patch: Partial<Task> }): Data => {
@@ -631,10 +747,32 @@ export const ops = {
     const at = new Map(ids.map((id, i) => [id, slots[i]]))
     return { ...d, tasks: d.tasks.map((t) => (at.has(t.id) && at.get(t.id) !== t.order ? { ...t, order: at.get(t.id)! } : t)) }
   },
-  deleteTask: (d: Data, a: { id: string }): Data => ({ ...d, tasks: d.tasks.filter((t) => t.id !== a.id) }),
+  /**
+   * Let go: into Recently let go for 30 days, where it can be restored. Without `now` (or with
+   * `forever`) it's gone at once, which is what turning a task into a note does.
+   */
+  deleteTask: (d: Data, a: { id: string; now?: number; forever?: boolean }): Data => {
+    const t = d.tasks.find((x) => x.id === a.id)
+    if (!t) return d
+    const tasks = d.tasks.filter((x) => x.id !== a.id)
+    if (a.forever || typeof a.now !== 'number') return { ...d, tasks }
+    const trash = trashOf(d)
+    return { ...d, tasks, trash: { ...trash, tasks: [{ ...t, deletedAt: a.now }, ...trash.tasks.filter((x) => x.id !== a.id)] } }
+  },
   /** Undo: put a task back exactly as it was (a no-op if it's still there). */
-  restoreTask: (d: Data, a: { task: Task }): Data =>
-    !a.task || typeof a.task.id !== 'string' || d.tasks.some((t) => t.id === a.task.id) ? d : { ...d, tasks: [normalizeTask(a.task), ...d.tasks] },
+  restoreTask: (d: Data, a: { task: Task }): Data => {
+    if (!a.task || typeof a.task.id !== 'string' || d.tasks.some((t) => t.id === a.task.id)) return d
+    const trash = trashOf(d)
+    // Its project may have gone while it was away: then it comes back without one.
+    const t = normalizeTask(strip(a.task))
+    const task = t.projectId && !d.projects.some((p) => p.id === t.projectId) ? { ...t, projectId: null } : t
+    return { ...d, tasks: [task, ...d.tasks], trash: { ...trash, tasks: trash.tasks.filter((x) => x.id !== a.task.id) } }
+  },
+  /** Back from Recently let go, as it was when it was let go. */
+  undeleteTask: (d: Data, a: { id: string }): Data => {
+    const t = trashOf(d).tasks.find((x) => x.id === a.id)
+    return t ? ops.restoreTask(d, { task: strip(t) }) : d
+  },
   /**
    * Done. A repeating task also leaves its next copy behind, which needs `today` and `nextId`
    * (passed in, so the browser and server create the very same task).
@@ -771,14 +909,41 @@ export const ops = {
   },
 
   addNote: (d: Data, a: { id: string; now: number; note?: Partial<Note> }): Data =>
-    d.notes.some((n) => n.id === a.id) ? d : { ...d, notes: [{ title: '', body: '', pinned: false, ...a.note, id: a.id, createdAt: a.now, updatedAt: a.now }, ...d.notes] },
+    d.notes.some((n) => n.id === a.id) || inTrash(d, 'notes', a.id) ? d : { ...d, notes: [{ title: '', body: '', pinned: false, ...a.note, id: a.id, createdAt: a.now, updatedAt: a.now }, ...d.notes] },
   updateNote: (d: Data, a: { id: string; now: number; patch: Partial<Note> }): Data => ({
     ...d,
     notes: d.notes.map((n) => (n.id === a.id ? { ...n, ...a.patch, id: n.id, updatedAt: a.now } : n)),
   }),
-  deleteNote: (d: Data, a: { id: string }): Data => ({ ...d, notes: d.notes.filter((n) => n.id !== a.id) }),
-  restoreNote: (d: Data, a: { note: Note }): Data =>
-    !a.note || typeof a.note.id !== 'string' || d.notes.some((n) => n.id === a.note.id) ? d : { ...d, notes: [a.note, ...d.notes] },
+  /** Into Recently let go for 30 days (gone at once without `now`, or with `forever`). */
+  deleteNote: (d: Data, a: { id: string; now?: number; forever?: boolean }): Data => {
+    const n = d.notes.find((x) => x.id === a.id)
+    if (!n) return d
+    const notes = d.notes.filter((x) => x.id !== a.id)
+    if (a.forever || typeof a.now !== 'number') return { ...d, notes }
+    const trash = trashOf(d)
+    return { ...d, notes, trash: { ...trash, notes: [{ ...n, deletedAt: a.now }, ...trash.notes.filter((x) => x.id !== a.id)] } }
+  },
+  restoreNote: (d: Data, a: { note: Note }): Data => {
+    if (!a.note || typeof a.note.id !== 'string' || d.notes.some((n) => n.id === a.note.id)) return d
+    const trash = trashOf(d)
+    return { ...d, notes: [strip(a.note), ...d.notes], trash: { ...trash, notes: trash.notes.filter((x) => x.id !== a.note.id) } }
+  },
+  undeleteNote: (d: Data, a: { id: string }): Data => {
+    const n = trashOf(d).notes.find((x) => x.id === a.id)
+    return n ? ops.restoreNote(d, { note: strip(n) }) : d
+  },
+  /**
+   * Clear out Recently let go: everything let go before `before` (the server does this daily
+   * with 30 days ago), or just the items in `ids` ("Delete now").
+   */
+  purgeTrash: (d: Data, a: { before?: number; ids?: string[] }): Data => {
+    const trash = trashOf(d)
+    const ids = new Set(Array.isArray(a.ids) ? a.ids : [])
+    const keep = <T extends { id: string; deletedAt: number }>(x: T) => !ids.has(x.id) && !(typeof a.before === 'number' && x.deletedAt < a.before)
+    const tasks = trash.tasks.filter(keep)
+    const notes = trash.notes.filter(keep)
+    return tasks.length === trash.tasks.length && notes.length === trash.notes.length ? d : { ...d, trash: { tasks, notes } }
+  },
 
   checkIn: (d: Data, a: { day: string; checkIn: CheckIn }): Data => ({ ...d, checkIns: { ...d.checkIns, [a.day]: a.checkIn } }),
   // The id is the focus block's id, so two tabs (or a retry) logging the same block count it once.
@@ -797,6 +962,70 @@ export const ops = {
   hideExternal: (d: Data, a: { key: string }): Data =>
     typeof a.key !== 'string' || !a.key || (d.hiddenExternal ?? []).includes(a.key) ? d : { ...d, hiddenExternal: [...(d.hiddenExternal ?? []), a.key].slice(-HIDDEN_EXTERNAL_MAX) },
   importAll: (_d: Data, a: { data: Data }): Data => normalize(a.data),
+
+  /* The focus timer. `now` is passed in, so every device and the server agree to the millisecond. */
+
+  /** Start a focus block or a break. A focus block brings a fresh `blockId`; starting the same one twice is a no-op. */
+  startFocus: (d: Data, a: { phase: 'focus' | 'break'; minutes: number; now: number; blockId?: string }): Data => {
+    const f = d.focus ?? idleFocus
+    if (a.phase === 'focus' && a.blockId && f.blockId === a.blockId && f.phase !== 'idle') return d
+    const ms = Math.round(Math.min(600, Math.max(1, Number(a.minutes) || 1)) * 60_000)
+    // A new run of focus begins unless the last block ended only moments ago.
+    const fresh = !f.runStart || !f.lastFocusAt || a.now - f.lastFocusAt >= RUN_GAP_MS
+    const run = a.phase === 'focus' ? (fresh ? { runStart: a.now, lastFocusAt: a.now } : { lastFocusAt: a.now }) : {}
+    return {
+      ...d,
+      focus: { ...f, phase: a.phase, blockId: a.phase === 'focus' ? (a.blockId ?? f.blockId) : f.blockId, total: ms, endsAt: a.now + ms, pausedLeft: null, ...run },
+    }
+  },
+  pauseFocus: (d: Data, a: { now: number }): Data => {
+    const f = d.focus ?? idleFocus
+    if (f.phase === 'idle' || f.endsAt == null) return d
+    return { ...d, focus: { ...f, pausedLeft: Math.max(0, f.endsAt - a.now), endsAt: null, ...(f.phase === 'focus' ? { lastFocusAt: a.now } : {}) } }
+  },
+  resumeFocus: (d: Data, a: { now: number }): Data => {
+    const f = d.focus ?? idleFocus
+    if (f.phase === 'idle' || f.pausedLeft == null) return d
+    // A long pause was a real break: the run starts again.
+    const run = f.phase === 'focus' && (!f.lastFocusAt || a.now - f.lastFocusAt >= RUN_GAP_MS) ? { runStart: a.now, lastFocusAt: a.now } : {}
+    return { ...d, focus: { ...f, endsAt: a.now + f.pausedLeft, pausedLeft: null, ...run } }
+  },
+  extendFocus: (d: Data, a: { minutes: number }): Data => {
+    const f = d.focus ?? idleFocus
+    if (f.phase === 'idle') return d
+    const add = Math.round(Math.min(120, Math.max(1, Number(a.minutes) || 1)) * 60_000)
+    return {
+      ...d,
+      focus: { ...f, total: f.total + add, endsAt: f.endsAt != null ? f.endsAt + add : null, pausedLeft: f.pausedLeft != null ? f.pausedLeft + add : null },
+    }
+  },
+  /** Stopped early (any device). */
+  stopFocus: (d: Data, a: { now: number }): Data => {
+    const f = d.focus ?? idleFocus
+    if (f.phase === 'idle') return d
+    // Stopped after it had already run out: the focus ended when the time did.
+    const last = f.endsAt != null ? Math.min(a.now, f.endsAt) : null
+    return { ...d, focus: { ...f, phase: 'idle', endsAt: null, pausedLeft: null, total: 0, ...(f.phase === 'focus' && last != null ? { lastFocusAt: last } : {}) } }
+  },
+  /**
+   * The time ran out. `endsAt` names the phase that ended, so a block that was extended or
+   * restarted elsewhere in the meantime is left alone, and two devices finishing it is one finish.
+   */
+  finishFocus: (d: Data, a: { endsAt: number; now: number }): Data => {
+    const f = d.focus ?? idleFocus
+    if (f.phase === 'idle' || f.endsAt !== a.endsAt) return d
+    // The block ended when its time ran out, however late a device noticed.
+    return {
+      ...d,
+      focus: { ...f, phase: 'idle', endsAt: null, pausedLeft: null, total: 0, ended: { phase: f.phase, at: a.endsAt }, ...(f.phase === 'focus' ? { lastFocusAt: a.endsAt } : {}) },
+    }
+  },
+  /** A running focus block belongs to the task it started with; switch tasks between blocks. */
+  setFocusTask: (d: Data, a: { taskId: string | null }): Data => {
+    const f = d.focus ?? idleFocus
+    if (f.phase === 'focus' || f.taskId === a.taskId) return d
+    return { ...d, focus: { ...f, taskId: a.taskId ?? null } }
+  },
 }
 
 export type Ops = typeof ops
@@ -889,9 +1118,20 @@ export function normalize(input: unknown): Data {
   const projects = d.projects
     .filter((p): p is Project => obj(p) && typeof p.id === 'string' && typeof p.name === 'string')
     .map((p) => ({ id: p.id, name: p.name, emoji: str(p.emoji, '✨'), color: str(p.color, PALETTE[0]), why: str(p.why), archived: !!p.archived, createdAt: num(p.createdAt, now) }))
-  const notes = d.notes
-    .filter((n): n is Note => obj(n) && typeof n.id === 'string')
-    .map((n) => ({ id: n.id, title: str(n.title), body: str(n.body), pinned: !!n.pinned, createdAt: num(n.createdAt, now), updatedAt: num(n.updatedAt, now) }))
+  const cleanNote = (n: Note): Note => ({ id: n.id, title: str(n.title), body: str(n.body), pinned: !!n.pinned, createdAt: num(n.createdAt, now), updatedAt: num(n.updatedAt, now) })
+  const notes = d.notes.filter((n): n is Note => obj(n) && typeof n.id === 'string').map(cleanNote)
+  // Recently let go: anything without a let-go time (or that's also live) is left out.
+  const tr = obj(d.trash) ? (d.trash as Partial<Trash>) : {}
+  const when = (x: { deletedAt?: unknown }) => num(x.deletedAt, -1)
+  const live = new Set([...tasks.map((t) => t.id), ...notes.map((n) => n.id)])
+  const trash: Trash = {
+    tasks: (Array.isArray(tr.tasks) ? tr.tasks : [])
+      .filter((t): t is Trashed<Task> => obj(t) && typeof t.id === 'string' && typeof t.title === 'string' && when(t) >= 0 && !live.has(t.id))
+      .map((t) => ({ ...normalizeTask(t, now), deletedAt: when(t) })),
+    notes: (Array.isArray(tr.notes) ? tr.notes : [])
+      .filter((n): n is Trashed<Note> => obj(n) && typeof n.id === 'string' && when(n) >= 0 && !live.has(n.id))
+      .map((n) => ({ ...cleanNote(n), deletedAt: when(n) })),
+  }
   const settings = cleanSettings({ ...defaultSettings, ...(obj(d.settings) ? d.settings : {}) })
   return {
     tasks,
@@ -904,7 +1144,38 @@ export function normalize(input: unknown): Data {
     onboarded: d.onboarded ?? true,
     hiddenExternal: Array.isArray(d.hiddenExternal) ? d.hiddenExternal.filter((k) => typeof k === 'string').slice(-HIDDEN_EXTERNAL_MAX) : [],
     reviews: obj(d.reviews) ? Object.fromEntries(Object.entries(d.reviews).filter(([k, v]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === 'string')) : {},
+    trash,
+    focus: cleanFocus(d.focus),
   }
+}
+
+/** A focus timer from anywhere (a backup, a client), or the idle one. */
+export function cleanFocus(x: unknown): FocusTimer {
+  if (!x || typeof x !== 'object') return idleFocus
+  const f = x as Record<string, unknown>
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+  const s = (v: unknown) => (typeof v === 'string' && v ? v : null)
+  const phase: FocusPhase = f.phase === 'focus' || f.phase === 'break' ? f.phase : 'idle'
+  const endsAt = n(f.endsAt)
+  const pausedLeft = n(f.pausedLeft)
+  // Running means either an end time or time left while paused.
+  if (phase !== 'idle' && endsAt == null && pausedLeft == null) return { ...idleFocus, taskId: s(f.taskId), ended: cleanEnded(f.ended) }
+  return {
+    phase,
+    taskId: s(f.taskId),
+    blockId: s(f.blockId),
+    endsAt: phase === 'idle' ? null : endsAt,
+    pausedLeft: phase === 'idle' || endsAt != null ? null : pausedLeft,
+    total: phase === 'idle' ? 0 : Math.max(0, n(f.total) ?? 0),
+    runStart: n(f.runStart),
+    lastFocusAt: n(f.lastFocusAt),
+    ended: cleanEnded(f.ended),
+  }
+}
+
+function cleanEnded(x: unknown): FocusTimer['ended'] {
+  const e = x as { phase?: unknown; at?: unknown } | null
+  return e && (e.phase === 'focus' || e.phase === 'break') && typeof e.at === 'number' && Number.isFinite(e.at) ? { phase: e.phase, at: e.at } : null
 }
 
 /** Her own order: lower `order` first, then newest. Use it for any list she can rearrange. */

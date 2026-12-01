@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { ArrowRight, CalendarCheck, Cloud, ExternalLink, FileText, ListPlus, Mail, SquareCheck, Trash2, Wand2 } from 'lucide-react'
+import { ArrowRight, CalendarCheck, Cloud, ExternalLink, FileText, ListPlus, Mail, Mic, MicOff, SquareCheck, Trash2, Wand2 } from 'lucide-react'
 import { useStore } from '../store'
 import { parseLines } from '../lib/util'
 import { go } from '../lib/nav'
@@ -9,6 +9,7 @@ import { Empty, EnergyPicker } from '../components/bits'
 import { TaskRow } from '../components/TaskRow'
 import { PageHelp } from '../components/Tour'
 import { letGoTask, taskToNote } from '../lib/undo'
+import { useDictation } from '../lib/voice'
 
 const SHOW = 3
 /** "2026-12-05" → "Dec 5" (parsed as a plain date, so the day never shifts with the timezone). */
@@ -75,8 +76,11 @@ export function Inbox() {
   const [text, setText] = useState('')
   const [triage, setTriage] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)
+  // Talking it out: each pause becomes its own line, ready to dump.
+  const voice = useDictation((line) => setText((t) => (t.trim() ? `${t.replace(/\n+$/, '')}\n${line}` : line)))
 
   const dump = () => {
+    voice.stop()
     // One thought per line — paste a whole messy list and it splits itself.
     const lines = parseLines(text)
     lines.reverse().forEach((title) => addTask({ title, status: 'inbox' }))
@@ -109,11 +113,29 @@ export function Inbox() {
           }}
           placeholder={'Everything buzzing around… one thing per line.\nDon’t organize. Don’t judge. Just dump.'}
         />
+        {(voice.listening || voice.problem) && (
+          <p className="small muted" role="status">
+            {voice.problem || (voice.interim ? `Hearing: ${voice.interim}…` : 'Listening… pause between thoughts, each one gets its own line.')}
+          </p>
+        )}
         <div className="row between">
           <span className="muted small">Tip: paste a messy list — each line becomes an item. ⌘/Ctrl+Enter to save.</span>
-          <button className="btn btn-primary" onClick={dump} disabled={!text.trim()}>
-            <ListPlus size={16} /> Dump it
-          </button>
+          <div className="row gap">
+            {voice.supported && (
+              <button
+                className={`btn mic ${voice.listening ? 'on' : ''}`}
+                onClick={voice.toggle}
+                aria-pressed={voice.listening}
+                aria-label={voice.listening ? 'Stop voice dump' : 'Voice dump: talk, and each pause becomes a line'}
+                title={voice.listening ? 'Stop listening' : 'Talk it out'}
+              >
+                {voice.listening ? <MicOff size={16} /> : <Mic size={16} />}
+              </button>
+            )}
+            <button className="btn btn-primary" onClick={dump} disabled={!text.trim()}>
+              <ListPlus size={16} /> Dump it
+            </button>
+          </div>
         </div>
       </section>
 
