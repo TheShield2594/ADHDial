@@ -35,7 +35,7 @@ const PORT = Number(process.env.PORT ?? 8787)
 const HOST = process.env.HOST ?? '0.0.0.0'
 const DATA_DIR = path.resolve(process.env.DATA_DIR ?? path.join(root, 'data'))
 const ALLOW_SIGNUP = process.env.ALLOW_SIGNUP === 'true'
-const VERSION = '1.1.0'
+const VERSION = '1.1.1'
 
 const db = new DB(DATA_DIR)
 const hub = new ComposioHub(process.env.COMPOSIO_API_KEY, process.env.COMPOSIO_USER_PREFIX ?? 'adhdial')
