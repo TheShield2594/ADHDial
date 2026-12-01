@@ -6,7 +6,7 @@
  * Kept apart from model.ts so the browser bundle doesn't pull in zod. Unknown keys are dropped.
  */
 import { z } from 'zod'
-import { ENERGIES, REPEAT_UNITS, STATUSES, type Energy, type OpType, type Repeat, type Status } from './model.ts'
+import { BLOCK_CALENDARS, ENERGIES, REPEAT_UNITS, STATUSES, type BlockCalendar, type Energy, type OpType, type Repeat, type Status } from './model.ts'
 
 const id = z.string().min(1).max(200)
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'expected YYYY-MM-DD')
@@ -49,6 +49,7 @@ const taskFields = {
   order: z.number().finite(),
   waitingOn: text,
   followUp: day.nullable(),
+  snoozedUntil: day.nullable(),
 }
 const taskPatch = z.object(taskFields).partial()
 const draft = taskPatch.extend({ title: text })
@@ -82,6 +83,11 @@ const settingsPatch = z
     dayStartsAt: z.number().int().min(0).max(12),
     dayEndsAt: z.number().int().min(12).max(24),
     reviewDay: z.number().int().min(0).max(6).nullable(),
+    blockCalendar: z.enum(BLOCK_CALENDARS as [BlockCalendar, ...BlockCalendar[]]),
+    timeAnchor: z.union([z.literal(0), z.literal(30), z.literal(60)]),
+    anchorFrom: z.number().int().min(0).max(24),
+    anchorTo: z.number().int().min(0).max(24),
+    focusNudge: z.boolean(),
   })
   .partial()
 
@@ -108,6 +114,8 @@ export const opArgs: { [K in OpType]: z.ZodType } = {
   unplan: z.object({ id }),
   rollOver: z.object({ id, today: day }),
   carryForward: z.object({ id, today: day }),
+  snoozeTask: z.object({ id, until: day, today: day }),
+  unsnoozeTask: z.object({ id }),
 
   addProject: z.object({ id, now: time, project: z.object(projectFields).partial().extend({ name: projectFields.name }) }),
   updateProject: z.object({ id, patch: z.object(projectFields).partial() }),

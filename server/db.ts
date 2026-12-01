@@ -157,6 +157,10 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (user_id, week)
   );
   `,
+  // Snoozed until a day.
+  `
+  ALTER TABLE tasks ADD COLUMN snoozed_until TEXT;
+  `,
 ]
 
 /* ───────────── row mapping ───────────── */
@@ -197,6 +201,7 @@ const taskFromRow = (r: Row): Task => ({
   order: num(r.sort_order, -num(r.created_at)),
   waitingOn: str(r.waiting_on),
   followUp: strOrNull(r.follow_up),
+  snoozedUntil: strOrNull(r.snoozed_until),
 })
 const projectFromRow = (r: Row): Project => ({
   id: str(r.id),
@@ -449,8 +454,8 @@ export class DB {
   private writeDiff(userId: string, a: Data, b: Data) {
     diff(a.tasks, b.tasks, (t) =>
       this.run(
-        `INSERT OR REPLACE INTO tasks (user_id, id, title, notes, status, project_id, energy, estimate, spent, steps, planned_for, big, due, left_off, rolled_over, created_at, done_at, source, repeat, carried_from, sort_order, waiting_on, follow_up)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT OR REPLACE INTO tasks (user_id, id, title, notes, status, project_id, energy, estimate, spent, steps, planned_for, big, due, left_off, rolled_over, created_at, done_at, source, repeat, carried_from, sort_order, waiting_on, follow_up, snoozed_until)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         userId,
         str(t.id),
         str(t.title),
@@ -474,6 +479,7 @@ export class DB {
         num(t.order, -num(t.createdAt)),
         str(t.waitingOn),
         strOrNull(t.followUp),
+        strOrNull(t.snoozedUntil),
       ),
       (id) => this.run('DELETE FROM tasks WHERE user_id = ? AND id = ?', userId, id),
     )

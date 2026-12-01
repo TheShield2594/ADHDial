@@ -296,3 +296,37 @@ test('order, waiting, custom repeats and weekly reviews survive the database and
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM reviews WHERE text = 'Rest'").get().n, 1)
   db.close()
 })
+
+test('plan for any day and snooze: stored in the database and over MCP', async () => {
+  const a = agent()
+  assert.equal((await a('/api/auth/login', { method: 'POST', body: { email: 'a@x.com', password: 'password123' } })).status, 200)
+  const ops = (...list) => a('/api/ops', { method: 'POST', body: { ops: list } })
+  await ops(
+    { type: 'addTask', args: { id: 's1', now: 20, draft: { title: 'Snooze me', status: 'inbox' } } },
+    { type: 'addTask', args: { id: 's2', now: 21, draft: { title: 'Plan me later', status: 'next' } } },
+    { type: 'snoozeTask', args: { id: 's1', until: '2099-01-05', today: '2099-01-01' } },
+  )
+  assert.equal((await ops({ type: 'snoozeTask', args: { id: 's1', until: 'soon', today: '2099-01-01' } })).status, 400)
+
+  const tok = (await a('/api/tokens', { method: 'POST', body: { name: 'snooze' } })).body.token
+  const c = await mcp(tok)
+  const call = async (name, args) => {
+    const r = await c.callTool({ name, arguments: args })
+    assert.ok(!r.isError, r.content[0].text)
+    return r.content[0].text
+  }
+  assert.match(await call('reschedule', { task: 'Plan me later', to: '2099-02-03', snooze: true }), /snoozed until 2099-02-03/)
+  assert.match(await call('reschedule', { task: 'Plan me later', to: 'tomorrow' }), /planned for/)
+  const bad = await c.callTool({ name: 'reschedule', arguments: { task: 'Plan me later', to: '2000-01-01' } })
+  assert.ok(bad.isError, 'a day in the past is explained, not applied')
+  assert.ok(Array.isArray(JSON.parse(await call('upcoming', { days: 7 }))))
+  await c.close()
+
+  const db = new DatabaseSync(path.join(dir, 'adhdial.db'))
+  const rows = Object.fromEntries(db.prepare("SELECT id, snoozed_until, planned_for, status FROM tasks WHERE id IN ('s1','s2')").all().map((r) => [r.id, r]))
+  assert.equal(rows.s1.snoozed_until, '2099-01-05')
+  assert.equal(rows.s1.planned_for, '2099-01-05')
+  assert.equal(rows.s1.status, 'next')
+  assert.equal(rows.s2.snoozed_until, null, 'planning it again ends the snooze')
+  db.close()
+})

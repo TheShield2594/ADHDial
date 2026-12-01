@@ -17,9 +17,12 @@ export function useDialog<T extends HTMLElement>(onClose?: () => void) {
     if (!el) return
     const opener = document.activeElement as HTMLElement | null
     const wrap = el.closest('.modal-wrap') ?? el
-    const others = [...(document.querySelector('.shell')?.children ?? [])].filter((c) => !c.contains(wrap) && !c.hasAttribute('inert'))
+    // The toast stays reachable: an Undo for something done inside the dialog must still work.
+    const others = [...(document.querySelector('.shell')?.children ?? [])].filter(
+      (c) => !c.contains(wrap) && !c.hasAttribute('inert') && !c.classList.contains('toast-region'),
+    )
     others.forEach((c) => c.setAttribute('inert', ''))
-    ;(el.querySelector<HTMLElement>('[autofocus], input, ' + FOCUSABLE) ?? el).focus()
+    ;(el.querySelector<HTMLElement>('[data-autofocus]') ?? el.querySelector<HTMLElement>('[autofocus], input, ' + FOCUSABLE) ?? el).focus()
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && close.current) {

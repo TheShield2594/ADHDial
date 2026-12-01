@@ -17,6 +17,7 @@ import {
   safeTimeZone,
   STATUSES,
   suggestTasks,
+  upcoming,
   WEEKDAY_SHORT,
   weekOf,
   type Data,
@@ -40,6 +41,7 @@ Good habits:
 - Turn time into clock times ("done by 3:40") — time blindness is real.
 - When a task is blocked on someone else ("waiting for Sam's numbers"), set status "waiting" with waiting_on and a follow_up date instead of leaving it in Up next.
 - Lists are in their own order; keep it unless they ask to reorder (reorder_tasks).
+- "Deal with it next Tuesday": reschedule to that date, with snooze if they want it out of sight until then. upcoming shows what's ahead.
 - Celebrate completions briefly.
 Tasks, projects and notes can be referenced by id or by (part of) their title.`
 
@@ -110,6 +112,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
     left_off: t.leftOff || undefined,
     waiting_on: t.status === 'waiting' ? t.waitingOn || '(not said)' : undefined,
     follow_up: t.status === 'waiting' ? t.followUp ?? undefined : undefined,
+    snoozed_until: t.snoozedUntil && t.snoozedUntil > db.today() && t.status !== 'done' ? t.snoozedUntil : undefined,
     carried_over_times: carryCount(t, db.today()) || undefined,
     repeats: t.repeat ? repeatLabel(t.repeat) : undefined,
     steps: t.steps.length ? t.steps.map((s) => `${s.done ? '[x]' : '[ ]'} ${s.text} (${s.id})`) : undefined,
@@ -440,15 +443,47 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
   server.registerTool(
     'reschedule',
     {
-      title: 'Move a task off today',
-      description: 'Move a task to tomorrow (no guilt), or remove its date entirely.',
-      inputSchema: { task: taskRef, to: z.enum(['tomorrow', 'unscheduled']).default('tomorrow') },
+      title: 'Plan a task for another day',
+      description:
+        'Move a task to tomorrow (no guilt), plan it for any later day (YYYY-MM-DD), or remove its date entirely. With snooze, it stays out of every list until that day, then shows up on Today ("deal with this next Tuesday").',
+      inputSchema: {
+        task: taskRef,
+        to: z
+          .union([z.enum(['tomorrow', 'unscheduled']), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'expected "tomorrow", "unscheduled" or YYYY-MM-DD')])
+          .default('tomorrow'),
+        snooze: z.boolean().default(false).describe('Hide it from lists until that day'),
+      },
     },
-    safe(({ task, to }) => {
+    safe(({ task, to, snooze }) => {
       const t = findTask(task)
-      apply(to === 'tomorrow' ? { type: 'rollOver', args: { id: t.id, today: db.today() } } : { type: 'unplan', args: { id: t.id } })
-      return `"${t.title}" ${to === 'tomorrow' ? 'moved to tomorrow' : 'is no longer scheduled'}.`
+      const today = db.today()
+      if (to === 'unscheduled') {
+        apply({ type: 'unplan', args: { id: t.id } })
+        return `"${t.title}" is no longer scheduled.`
+      }
+      const day = to === 'tomorrow' ? addDays(today, 1) : to
+      if (day <= today) throw new UserError(`${day} isn't after today (${today}). Use plan_today for today.`)
+      if (snooze) apply({ type: 'snoozeTask', args: { id: t.id, until: day, today } })
+      else if (to === 'tomorrow') apply({ type: 'rollOver', args: { id: t.id, today } })
+      else apply({ type: 'planForToday', args: { id: t.id, today: day, big: false, asOf: today } })
+      return `"${t.title}" is ${snooze ? 'snoozed until' : 'planned for'} ${day}${snooze ? '; it stays out of the lists until then' : ''}.`
     }),
+  )
+
+  server.registerTool(
+    'upcoming',
+    {
+      title: 'What’s coming up',
+      description: 'The next days (tomorrow onwards), day by day: tasks planned or snoozed until then, deadlines, waiting tasks to check back on, and repeating tasks.',
+      inputSchema: { days: z.number().int().min(1).max(31).default(14) },
+      annotations: { readOnlyHint: true },
+    },
+    safe(({ days }) =>
+      upcoming(db.data, db.today(), days).map((d) => ({
+        day: d.day,
+        items: d.items.map((i) => ({ id: i.task.id, title: i.task.title, why: i.projected ? 'repeats (a later round)' : i.kind })),
+      })),
+    ),
   )
 
   server.registerTool(
@@ -719,7 +754,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
     {
       title: 'Block time for a task',
       description:
-        "Timebox a task: create a Google Calendar event for it (via Composio). Uses the task's estimate unless minutes is given. Also plans the task for that day.",
+        "Timebox a task: create a calendar event for it (via Composio) in Google Calendar or Outlook, whichever they connected (their choice in Settings when both are). Uses the task's estimate unless minutes is given. Also plans the task for that day.",
       inputSchema: {
         task: taskRef,
         start: z.string().describe('"HH:MM" today (their timezone), or "YYYY-MM-DD HH:MM", or a full ISO timestamp'),
@@ -751,11 +786,11 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
       if (isNaN(at.getTime())) throw new UserError(`Couldn't understand start time "${start}".`)
       if (!cal.configured) throw new UserError('Calendar is not connected (Composio not configured on the server).')
       const mins = minutes ?? Math.max(15, (t.estimate ?? 30) - t.spent)
-      await cal.createEvent({ title: `🎯 ${t.title}`, start: at, minutes: mins, description: 'Time block from ADHDial', timezone: tz() })
+      const calendar = await cal.createEvent({ title: `🎯 ${t.title}`, start: at, minutes: mins, description: 'Time block from ADHDial', timezone: tz() }, db.data.settings.blockCalendar)
       const day = dayOf(at.getTime())
       // Same planning op as "today", aimed at the block's day, so the Big 3 limit applies to that day.
       apply({ type: 'planForToday', args: { id: t.id, today: day, big: t.big, asOf: db.today() } })
-      return `Blocked ${mins} min for "${t.title}" at ${fmtTime(at.toISOString(), tz())} on ${day}.`
+      return `Blocked ${mins} min for "${t.title}" at ${fmtTime(at.toISOString(), tz())} on ${day} in ${calendar}.`
     }),
   )
 

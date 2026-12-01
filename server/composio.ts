@@ -1,5 +1,5 @@
 import { Composio } from '@composio/core'
-import type { ExternalItem } from '../shared/model.ts'
+import type { BlockCalendar, ExternalItem } from '../shared/model.ts'
 
 /**
  * Composio bridge: lets ADHDial read calendars, flagged mail and open tasks from the apps a
@@ -27,7 +27,7 @@ export interface AppInfo {
  */
 export const APPS: AppInfo[] = [
   { slug: 'googlecalendar', name: 'Google Calendar', pulls: ['calendar'], blurb: 'Your day’s events, and time blocks for tasks' },
-  { slug: 'outlook', name: 'Outlook', pulls: ['calendar', 'mail', 'tasks'], blurb: 'Calendar, flagged mail and Microsoft To Do' },
+  { slug: 'outlook', name: 'Outlook', pulls: ['calendar', 'mail', 'tasks'], blurb: 'Calendar (and time blocks), flagged mail and Microsoft To Do' },
   { slug: 'gmail', name: 'Gmail', pulls: ['mail'], blurb: 'Starred mail that’s waiting on you' },
   { slug: 'todoist', name: 'Todoist', pulls: ['tasks'], blurb: 'Open tasks, dated ones first' },
   { slug: 'googletasks', name: 'Google Tasks', pulls: ['tasks'], blurb: 'Open tasks, dated ones first' },
@@ -46,6 +46,7 @@ const GCAL = 'googlecalendar'
 const LIST = 'GOOGLECALENDAR_EVENTS_LIST'
 const CREATE = 'GOOGLECALENDAR_CREATE_EVENT'
 const OUTLOOK_VIEW = 'OUTLOOK_GET_CALENDAR_VIEW'
+const OUTLOOK_CREATE = 'OUTLOOK_CALENDAR_CREATE_EVENT'
 const OUTLOOK_MAIL = 'OUTLOOK_LIST_MESSAGES'
 const OUTLOOK_LISTS = 'OUTLOOK_LIST_TO_DO_LISTS'
 const OUTLOOK_TODOS = 'OUTLOOK_LIST_TODO_TASKS'
@@ -306,9 +307,27 @@ export class AppBridge {
     return normalizeOutlookEvents(data)
   }
 
-  /** Time blocks go to Google Calendar when it's connected, since that's the tool we know how to write. */
-  async createEvent(e: { title: string; start: Date; minutes: number; description?: string; timezone: string }) {
-    if (!(await this.connected()).has(GCAL)) throw new Error('Blocking time needs Google Calendar connected (Settings → Connections).')
+  /**
+   * The calendar time blocks are written to: the one she chose when both are connected,
+   * otherwise whichever is (Google first). Null when neither is.
+   */
+  async blockTarget(prefer: BlockCalendar = 'auto'): Promise<'googlecalendar' | 'outlook' | null> {
+    const on = await this.connected()
+    if (prefer !== 'auto' && on.has(prefer)) return prefer
+    return on.has(GCAL) ? GCAL : on.has('outlook') ? 'outlook' : null
+  }
+
+  /** Write a time block to Google Calendar or Outlook (see blockTarget). Returns the calendar's name. */
+  async createEvent(e: { title: string; start: Date; minutes: number; description?: string; timezone: string }, prefer: BlockCalendar = 'auto'): Promise<string> {
+    const target = await this.blockTarget(prefer)
+    if (!target) throw new Error('Blocking time needs Google Calendar or Outlook connected (Settings → Connections).')
+    if (target === 'outlook') await this.outlookCreate(e)
+    else await this.googleCreate(e)
+    this.cache.clear()
+    return APP.get(target)!.name
+  }
+
+  private async googleCreate(e: { title: string; start: Date; minutes: number; description?: string; timezone: string }) {
     const p = await this.params(CREATE)
     const end = new Date(e.start.getTime() + e.minutes * 60_000)
     // Composio's Google Calendar create tool documents start_datetime as a *naive* local time
@@ -328,8 +347,20 @@ export class AppBridge {
         [['timezone', 'time_zone', 'timeZone'], e.timezone],
       ]),
     )
-    this.cache.clear()
     return data
+  }
+
+  private async outlookCreate(e: { title: string; start: Date; minutes: number; description?: string }) {
+    const end = new Date(e.start.getTime() + e.minutes * 60_000)
+    // Graph takes a zone-less date-time plus a zone name; UTC keeps it unambiguous whatever her zone.
+    return this.call(OUTLOOK_CREATE, [
+      [['subject', 'title', 'summary'], e.title],
+      [['body', 'description', 'content'], e.description],
+      [['start_datetime', 'startDateTime', 'start_time'], wallClock(e.start, 'UTC')],
+      [['end_datetime', 'endDateTime', 'end_time'], wallClock(end, 'UTC')],
+      [['time_zone', 'timezone', 'timeZone'], 'UTC'],
+      [['show_as', 'showAs'], 'busy'],
+    ])
   }
 
   /**

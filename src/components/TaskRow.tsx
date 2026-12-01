@@ -1,5 +1,5 @@
-import { CalendarPlus, Check, Hourglass, ListChecks, Moon, Play, Repeat as RepeatIcon, Star, Trash2, Undo2 } from 'lucide-react'
-import { CARRY_PROMPT_AT, carryCount, projectColor, repeatLabel } from '../../shared/model'
+import { AlarmClock, CalendarDays, CalendarPlus, Check, Hourglass, ListChecks, Moon, Play, Repeat as RepeatIcon, Star, Trash2, Undo2 } from 'lucide-react'
+import { CARRY_PROMPT_AT, carryCount, isSnoozed, projectColor, repeatLabel } from '../../shared/model'
 import { useStore, type Task } from '../store'
 import { useUI, go } from '../lib/nav'
 import { useFocus } from '../lib/focus'
@@ -90,23 +90,15 @@ export function TaskRow({
   const isToday = task.plannedFor === today
 
   return (
-    <div
-      className={`task-row ${done ? 'is-done' : ''} ${task.big ? 'is-big' : ''} ${compact ? 'compact' : ''}`}
-      onClick={() => openTask(task.id)}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        // Only the row itself — not keys bubbling up from the checkbox or action buttons.
-        if (e.target !== e.currentTarget) return
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          openTask(task.id)
-        }
-      }}
-    >
+    // A plain container: the title is the button that opens the task, and its hit area is
+    // stretched over the whole row (CSS), so tapping anywhere still opens it without nesting
+    // the checkbox and action buttons inside another button.
+    <div className={`task-row ${done ? 'is-done' : ''} ${task.big ? 'is-big' : ''} ${compact ? 'compact' : ''}`}>
       <Checkbox task={task} />
       <div className="task-main">
-        <div className="task-title">{task.title}</div>
+        <button type="button" className="task-title task-open" onClick={() => openTask(task.id)}>
+          {task.title}
+        </button>
         {!compact && (
           <div className="task-meta">
             {project && !hideProject && (
@@ -115,6 +107,12 @@ export function TaskRow({
               </span>
             )}
             {task.due && !done && <DueChip due={task.due} today={today} />}
+            {!done && task.plannedFor && task.plannedFor > today && (
+              <span className="chip chip-soft">
+                {isSnoozed(task, today) ? <AlarmClock size={13} aria-hidden="true" /> : <CalendarDays size={13} aria-hidden="true" />}{' '}
+                {isSnoozed(task, today) ? 'Snoozed, back' : 'Planned'} {relDay(task.plannedFor)}
+              </span>
+            )}
             {task.energy && <EnergyChip energy={task.energy} />}
             {task.estimate != null && <span className="chip">⏱ {fmtMinutes(task.estimate)}</span>}
             {task.repeat && (
@@ -139,7 +137,7 @@ export function TaskRow({
         {!compact && <CarryPrompt task={task} today={today} />}
       </div>
       {!done && (
-        <div className="task-actions" onClick={(e) => e.stopPropagation()}>
+        <div className="task-actions">
           {showPlan && !isToday && (
             <button className="icon-btn" title="Add to today" aria-label="Add to today" onClick={() => planForToday(task.id)}>
               <CalendarPlus size={17} />

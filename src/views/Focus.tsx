@@ -5,6 +5,7 @@ import { useUI } from '../lib/nav'
 import { fmtClock, remainingMs, useFocus } from '../lib/focus'
 import { chime, noiseOn, startNoise, stopNoise } from '../lib/sound'
 import { clockIn, dayKey, fmtMinutes } from '../lib/util'
+import { isSnoozed } from '../../shared/model'
 import { Checkbox } from '../components/TaskRow'
 import { Dialog } from '../components/Dialog'
 import { PageHelp } from '../components/Tour'
@@ -108,7 +109,7 @@ export function Focus() {
   }, [])
 
   const task = tasks.find((t) => t.id === f.taskId)
-  const candidates = tasks.filter((t) => t.status !== 'done' && t.status !== 'inbox')
+  const candidates = tasks.filter((t) => t.status !== 'done' && t.status !== 'inbox' && !isSnoozed(t, dayKey()))
   const todays = candidates.filter((t) => t.plannedFor === dayKey())
   const others = candidates.filter((t) => t.plannedFor !== dayKey())
   const left = remainingMs(f)

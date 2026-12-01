@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { ArrowUpRight, Compass, Plus, Trash2 } from 'lucide-react'
-import { addDays as addDayKeys, byOrder, CARRY_PROMPT_AT, carryCount, reviewWeek, weekOf } from '../../shared/model'
+import { addDays as addDayKeys, byOrder, CARRY_PROMPT_AT, carryCount, isSnoozed, reviewWeek, weekOf } from '../../shared/model'
 import { useStore } from '../store'
 import { go, useUI } from '../lib/nav'
 import { celebrate } from '../lib/sound'
@@ -13,7 +13,7 @@ import { letGoTask } from '../lib/undo'
 /** One project's line: its "why", and the next step (or a box to add one). */
 function ProjectCheck({ id }: { id: string }) {
   const project = useStore((s) => s.projects.find((p) => p.id === id))
-  const next = useStore((s) => s.tasks.filter((t) => t.projectId === id && (t.status === 'next' || t.status === 'doing')).sort(byOrder)[0])
+  const next = useStore((s) => s.tasks.filter((t) => t.projectId === id && (t.status === 'next' || t.status === 'doing') && !isSnoozed(t, dayKey())).sort(byOrder)[0])
   const { updateProject, addTask } = useStore()
   const openTask = useUI((s) => s.openTask)
   const [step, setStep] = useState('')

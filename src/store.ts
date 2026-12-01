@@ -51,6 +51,11 @@ interface Actions {
   /** `ids`: a list as she now sees it, top first */
   reorderTasks: (ids: string[]) => void
   planForToday: (id: string, big?: boolean) => void
+  /** Plan for any day: today, or a later one (YYYY-MM-DD). It shows on Today when that day comes. */
+  planFor: (id: string, day: string) => void
+  /** Out of every list until `until`, then on Today */
+  snooze: (id: string, until: string) => void
+  unsnooze: (id: string) => void
   unplan: (id: string) => void
   rollOver: (id: string) => void
   /** Count a plan day that came and went with this task still open (once per day, idempotent) */
@@ -152,6 +157,10 @@ export const useStore = create<State>()(
         moveStep: (taskId, stepId, to) => dispatch({ type: 'moveStep', args: { taskId, stepId, to } }),
         reorderTasks: (ids) => dispatch({ type: 'reorderTasks', args: { ids } }),
         planForToday: (id, big = false) => dispatch({ type: 'planForToday', args: { id, today: today(), big } }),
+        planFor: (id, day) =>
+          dispatch({ type: 'planForToday', args: { id, today: day > today() ? day : today(), big: false, ...(day > today() ? { asOf: today() } : {}) } }),
+        snooze: (id, until) => dispatch({ type: 'snoozeTask', args: { id, until, today: today() } }),
+        unsnooze: (id) => dispatch({ type: 'unsnoozeTask', args: { id } }),
         unplan: (id) => dispatch({ type: 'unplan', args: { id } }),
         rollOver: (id) => dispatch({ type: 'rollOver', args: { id, today: today() } }),
         carryForward: (id) => dispatch({ type: 'carryForward', args: { id, today: today() } }),

@@ -16,6 +16,7 @@ const SCHEMES = [
 
 const DAY_STARTS = Array.from({ length: 13 }, (_, h) => h)
 const DAY_ENDS = Array.from({ length: 13 }, (_, h) => h + 12)
+const HOURS = Array.from({ length: 25 }, (_, h) => h)
 const hourLabel = (h: number) =>
   h === 0 || h === 24 ? 'Midnight' : h === 12 ? 'Noon' : new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric' })
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 0].map((d) => ({ d, name: new Date(2024, 0, 7 + d).toLocaleDateString(undefined, { weekday: 'long' }) }))
@@ -123,6 +124,55 @@ export function Settings() {
           <span>
             <b>Gentle chimes</b>
             <small>Soft sounds when a timer starts, is nearly done, and ends.</small>
+          </span>
+        </label>
+
+        <div className="field">
+          <span>Time anchor</span>
+          <select
+            value={settings.timeAnchor}
+            onChange={(e) => update({ timeAnchor: Number(e.target.value) })}
+            aria-describedby="anchor-hint"
+            style={{ width: 'auto' }}
+          >
+            <option value={0}>Off</option>
+            <option value={30}>Every half hour</option>
+            <option value={60}>Every hour</option>
+          </select>
+          <small id="anchor-hint" className="muted">
+            A soft chime and a quiet “It’s 3:30” so time doesn’t slip away. {settings.sound ? '' : 'Gentle chimes are off, so it’s just the message.'}
+          </small>
+          {settings.timeAnchor > 0 && (
+            <div className="row gap wrap">
+              <label className="row gap small">
+                From
+                <select value={settings.anchorFrom} onChange={(e) => update({ anchorFrom: Number(e.target.value) })} style={{ width: 'auto' }}>
+                  {HOURS.slice(0, 24).map((h) => (
+                    <option key={h} value={h}>
+                      {hourLabel(h)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="row gap small">
+                until
+                <select value={settings.anchorTo} onChange={(e) => update({ anchorTo: Number(e.target.value) })} style={{ width: 'auto' }}>
+                  {HOURS.slice(1).map((h) => (
+                    <option key={h} value={h}>
+                      {hourLabel(h)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+        </div>
+
+        <label className="toggle">
+          <input type="checkbox" checked={settings.focusNudge} onChange={(e) => update({ focusNudge: e.target.checked })} />
+          <span>
+            <b>Long-focus nudge</b>
+            <small>After about 90 minutes of focus without a real break, a gentle reminder to stand up and drink some water.</small>
           </span>
         </label>
 
