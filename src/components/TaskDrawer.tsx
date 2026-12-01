@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
-import { CalendarClock, CalendarPlus, ChevronDown, ChevronUp, Moon, Play, Plus, Sparkles, Trash2, X } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { AlarmClock, CalendarClock, CalendarDays, CalendarPlus, ChevronDown, ChevronUp, Moon, Play, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import { useStore, type Status } from '../store'
 import { go, useUI } from '../lib/nav'
 import { useFocus } from '../lib/focus'
-import { clockIn, dayKey, fmtMinutes } from '../lib/util'
+import { addDays, clockIn, dayKey, fmtMinutes, prettyDay } from '../lib/util'
+import { useDialog } from '../lib/dialog'
 import { EnergyPicker } from './bits'
 import { Checkbox } from './TaskRow'
 import { blockTime, calendarReady } from '../lib/calendar'
@@ -173,6 +174,66 @@ function BlockTime({ title, minutes, onDone }: { title: string; minutes: number;
   )
 }
 
+/** Quick picks for "Plan for…": tomorrow, the coming weekend, next Monday. */
+function laterPicks(today: string): { label: string; day: string }[] {
+  const w = weekdayOf(today)
+  // Saturday, or Sunday when it's already Saturday; on a Sunday the weekend is next week's.
+  const weekend = w === 6 ? addDays(today, 1) : addDays(today, (6 - w + 7) % 7 || 6)
+  return [
+    { label: 'Tomorrow', day: addDays(today, 1) },
+    { label: w === 0 ? 'Next weekend' : 'This weekend', day: weekend },
+    { label: 'Next week', day: addDays(today, (8 - w) % 7 || 7) },
+  ]
+}
+
+/**
+ * Plan for any day, with the option to snooze: out of every list until then. Either way it
+ * comes back on Today when its day arrives.
+ */
+function PlanLater({ task, onDone }: { task: Task; onDone: () => void }) {
+  const { planFor, snooze } = useStore()
+  const today = dayKey()
+  const [hide, setHide] = useState(!!task.snoozedUntil)
+  const [date, setDate] = useState(task.plannedFor && task.plannedFor > today ? task.plannedFor : '')
+  const choose = (day: string) => {
+    if (!day) return
+    if (hide && day > today) snooze(task.id, day)
+    else planFor(task.id, day)
+    onDone()
+  }
+  return (
+    <section className="field card plan-later" aria-label="Plan for another day">
+      <div className="row gap wrap" role="group" aria-label="When">
+        {laterPicks(today).map((p) => (
+          <button key={p.label} type="button" className={`pill ${task.plannedFor === p.day ? 'on' : ''}`} aria-pressed={task.plannedFor === p.day} onClick={() => choose(p.day)}>
+            {p.label}
+            {prettyDay(p.day) !== p.label && <span className="muted"> · {prettyDay(p.day)}</span>}
+          </button>
+        ))}
+      </div>
+      <form
+        className="row gap wrap"
+        onSubmit={(e) => {
+          e.preventDefault()
+          choose(date)
+        }}
+      >
+        <input type="date" min={addDays(today, 1)} value={date} onChange={(e) => setDate(e.target.value)} aria-label="Pick a date" style={{ width: 'auto' }} />
+        <button className="btn btn-sm" type="submit" disabled={!date || date <= today}>
+          Plan it
+        </button>
+      </form>
+      <label className="toggle small-toggle">
+        <input type="checkbox" checked={hide} onChange={(e) => setHide(e.target.checked)} />
+        <span>
+          <b>Snooze it until then</b>
+          <small>Out of your lists until that day, so it stops tugging at you. Then it shows up on Today.</small>
+        </span>
+      </label>
+    </section>
+  )
+}
+
 const ESTIMATES = [5, 15, 30, 60, 120]
 
 /** Starter breakdown prompts — lowers the "where do I even begin" barrier. */
@@ -183,10 +244,16 @@ export function TaskDrawer() {
   const close = useUI((s) => s.openTask)
   const task = useStore((s) => s.tasks.find((t) => t.id === id))
   const projects = useStore((s) => s.projects).filter((p) => !p.archived)
-  const { updateTask, addStep, toggleStep, removeStep, editStep, moveStep, planForToday, unplan } = useStore()
+  const { updateTask, addStep, toggleStep, removeStep, editStep, moveStep, planForToday, unplan, unsnooze } = useStore()
   const setFocusTask = useFocus((s) => s.setTask)
   const [step, setStep] = useState('')
   const [blocking, setBlocking] = useState(false)
+  const [later, setLater] = useState(false)
+  const laterBtn = useRef<HTMLButtonElement>(null)
+  // A real modal: focus moves in, Tab stays in, Escape closes, the rest of the app is inert,
+  // and focus goes back to the row that opened it.
+  const dialogRef = useDialog<HTMLElement>(() => close(null))
+  const titleId = useId()
   const titleRef = useRef<HTMLTextAreaElement>(null)
   const openAt = useUI((s) => s.openAt)
   const calm = useStore((s) => s.settings.calm)
@@ -200,23 +267,30 @@ export function TaskDrawer() {
     stepRef.current.focus({ preventScroll: true })
   }, [id, openAt, calm])
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close(null)
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [close])
-
   if (!id || !task) return null
-  const isToday = task.plannedFor === dayKey()
+  const today = dayKey()
+  const isToday = task.plannedFor === today
+  const laterDay = task.plannedFor && task.plannedFor > today ? task.plannedFor : null
+  const snoozed = !!task.snoozedUntil && task.snoozedUntil > today
   const remaining = task.estimate != null ? Math.max(0, task.estimate - task.spent) : null
 
   return (
     <div className="drawer-wrap" onClick={() => close(null)}>
-      <aside className="drawer" onClick={(e) => e.stopPropagation()} aria-label="Task details">
+      <aside
+        ref={dialogRef}
+        className="drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="drawer-head">
           <Checkbox task={task} big />
           <textarea
             ref={titleRef}
+            id={titleId}
+            data-autofocus
             className="drawer-title"
             value={task.title}
             rows={1}
@@ -249,12 +323,39 @@ export function TaskDrawer() {
                 <CalendarPlus size={16} /> Do it today
               </button>
             )}
+            {task.status !== 'done' && (
+              <button ref={laterBtn} className={`btn ${later ? 'btn-on' : ''}`} aria-expanded={later} onClick={() => setLater(!later)}>
+                <CalendarDays size={16} /> Plan for…
+              </button>
+            )}
             {calendarReady() && (
               <button className={`btn ${blocking ? 'btn-on' : ''}`} onClick={() => setBlocking(!blocking)}>
                 <CalendarClock size={16} /> Block time
               </button>
             )}
           </div>
+          {laterDay && task.status !== 'done' && (
+            <p className="hint plan-note">
+              {snoozed ? <AlarmClock size={14} aria-hidden="true" /> : <CalendarDays size={14} aria-hidden="true" />}{' '}
+              {snoozed ? 'Snoozed until' : 'Planned for'} <b>{prettyDay(laterDay)}</b>.{' '}
+              {snoozed ? 'It’s out of your lists until then, and shows up on Today that day.' : 'It shows up on Today that day.'}{' '}
+              {snoozed && (
+                <button className="linklike" onClick={() => unsnooze(task.id)}>
+                  Show it in my lists now
+                </button>
+              )}
+            </p>
+          )}
+          {later && (
+            <PlanLater
+              task={task}
+              onDone={() => {
+                setLater(false)
+                // The panel (and the button that had focus) goes away; keep focus in the drawer.
+                laterBtn.current?.focus()
+              }}
+            />
+          )}
           {blocking && (
             <BlockTime
               key={task.id}

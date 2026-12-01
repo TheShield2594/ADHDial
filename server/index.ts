@@ -362,9 +362,12 @@ app.post('/api/calendar/block', auth, async (req, res) => {
   const at = new Date(start)
   if (typeof title !== 'string' || isNaN(at.getTime()) || !(minutes > 0)) return bad(res, 'title, start (ISO) and minutes are required')
   try {
-    const tz = safeTimeZone(db.load(req.user!.id).data.settings.timezone)
-    await hub.forUser(req.user!.id).createEvent({ title: `🎯 ${title}`, start: at, minutes: Math.min(480, Math.round(minutes)), description: 'Time block from ADHDial', timezone: tz })
-    res.json({ ok: true })
+    const settings = db.load(req.user!.id).data.settings
+    const tz = safeTimeZone(settings.timezone)
+    const calendar = await hub
+      .forUser(req.user!.id)
+      .createEvent({ title: `🎯 ${title}`, start: at, minutes: Math.min(480, Math.round(minutes)), description: 'Time block from ADHDial', timezone: tz }, settings.blockCalendar)
+    res.json({ ok: true, calendar })
   } catch (e) {
     bad(res, (e as Error).message)
   }

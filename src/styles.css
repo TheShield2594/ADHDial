@@ -1103,6 +1103,31 @@ kbd {
   font-weight: 700;
   overflow-wrap: anywhere;
 }
+/* The title is the row's only "open" control; its hit area stretches over the whole row. */
+.task-open {
+  all: unset;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  text-align: left;
+}
+.task-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.task-row:has(.task-open:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* Everything else in the row sits above the stretched title, so it stays its own control. */
+.task-row > .check,
+.task-row .task-actions,
+.task-row .carry-prompt {
+  position: relative;
+  z-index: 1;
+}
 .is-big .task-title {
   font-size: 1.08rem;
 }
@@ -1789,6 +1814,47 @@ kbd {
 }
 h1 .emoji {
   margin-right: 0.4rem;
+}
+/* The board's emoji opens the emoji & colour picker; its underline shows the project colour. */
+.emoji-btn {
+  font: inherit;
+  background: var(--surface-2);
+  border: 0;
+  border-bottom: 3px solid var(--c, var(--line));
+  border-radius: 12px;
+  padding: 0.1rem 0.35rem;
+  cursor: pointer;
+}
+.emoji-btn:hover {
+  box-shadow: var(--shadow);
+}
+.project-look {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+}
+.project-look .emoji-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.color-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.color-swatch {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--c);
+  border: 3px solid var(--surface);
+  box-shadow: 0 0 0 2px var(--line);
+  cursor: pointer;
+  padding: 0;
+}
+.color-swatch.on {
+  box-shadow: 0 0 0 2px var(--accent);
 }
 .page-head h1 {
   display: flex;
@@ -2889,4 +2955,53 @@ h1 .emoji {
   .filter-select {
     margin-left: 0;
   }
+}
+
+/* ─── plan for later / upcoming ─── */
+.plan-later {
+  display: grid;
+  gap: 0.75rem;
+}
+.plan-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+.upcoming {
+  display: grid;
+  gap: 0.25rem;
+}
+.upcoming-item {
+  display: grid;
+  gap: 0.25rem;
+}
+.upcoming-kind {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+/* Only a real deadline gets the urgent colour, and only as text. */
+.upcoming-kind.kind-due {
+  color: var(--urgent-ink);
+}
+.upcoming-kind.kind-followUp {
+  color: var(--warn-ink);
+}
+.upcoming-ghost {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  text-align: left;
+  padding: 0.55rem 0.8rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.upcoming-ghost:hover {
+  border-color: var(--accent);
 }

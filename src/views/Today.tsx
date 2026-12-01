@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CalendarDays, Compass, Dices, Hourglass, List, Play, Plus, Rows3, Sparkles, Star } from 'lucide-react'
 import { getData, useStore, type Energy, type Task } from '../store'
-import { byOrder, pickPool, reviewWeek, weekdayOf, weekOf } from '../../shared/model'
+import { byOrder, isSnoozed, pickPool, reviewWeek, weekdayOf, weekOf } from '../../shared/model'
 import { go, useUI } from '../lib/nav'
 import { useFocus } from '../lib/focus'
 import { addDays, dayKey, fmtMinutes, greeting, pick, clockIn } from '../lib/util'
@@ -281,7 +281,7 @@ export function Today() {
       carried: tasks.filter((t) => t.plannedFor && t.plannedFor < today && t.status !== 'done' && t.status !== 'waiting'),
       doneToday: tasks.filter((t) => t.doneAt && dayKey(new Date(t.doneAt)) === today),
       quickWins: tasks
-        .filter((t) => t.status === 'next' && t.plannedFor !== today && t.energy === 'low' && (t.estimate ?? 99) <= 15)
+        .filter((t) => t.status === 'next' && t.plannedFor !== today && !isSnoozed(t, today) && t.energy === 'low' && (t.estimate ?? 99) <= 15)
         .slice(0, 3),
     }
   }, [tasks, today])

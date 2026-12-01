@@ -68,6 +68,9 @@ export function Connections() {
   }, [online])
 
   const apps = integ?.composio.apps ?? []
+  const blockCalendar = useStore((s) => s.settings.blockCalendar)
+  const updateSettings = useStore((s) => s.updateSettings)
+  const bothCalendars = ['googlecalendar', 'outlook'].every((slug) => apps.some((a) => a.slug === slug && a.connected))
   const [busy, setBusy] = useState('')
   const toggleApp = async (a: AppStatus) => {
     if (a.connected && !confirm(`Disconnect ${a.name}? Anything you already kept in ADHDial stays.`)) return
@@ -223,10 +226,19 @@ export function Connections() {
           <>
             {integ?.composio.error && <p className="form-error">{integ.composio.error}</p>}
             <p className="muted small">
-              Connect what you already use. Each app asks you to sign in once, in a new tab. ADHDial only reads from them: your events show on Today, and mail you starred or
-              flagged plus open tasks are offered in Brain Dump for you to keep or skip.
+              Connect what you already use. Each app asks you to sign in once, in a new tab. Your events show on Today, and mail you starred or flagged plus open tasks are
+              offered in Brain Dump for you to keep or skip. The only thing ADHDial ever writes is a time block, when you press Block time on a task.
             </p>
             {appList(apps.filter((a) => a.pulls.length > 0))}
+            {bothCalendars && (
+              <label className="field">
+                <span>Time blocks go to</span>
+                <select value={blockCalendar === 'auto' ? 'googlecalendar' : blockCalendar} onChange={(e) => updateSettings({ blockCalendar: e.target.value as 'googlecalendar' | 'outlook' })} style={{ width: 'auto' }}>
+                  <option value="googlecalendar">Google Calendar</option>
+                  <option value="outlook">Outlook</option>
+                </select>
+              </label>
+            )}
             {apps.some((a) => a.pulls.length === 0) && (
               <>
                 <p className="app-group">For your assistant only. ADHDial doesn’t read these; Grok can, through the Composio MCP below.</p>

@@ -44,11 +44,16 @@ export function stopNoise() {
 
 export const noiseOn = () => noise !== null
 
-/** Soft two-tone chime for transitions — gentle, not alarming. */
-export function chime(kind: 'start' | 'end' | 'warn' = 'end') {
-  if (!useStore.getState().settings.sound) return
+/**
+ * Soft chime for transitions — gentle, not alarming. `anchor` is a single low note for the time
+ * anchor and long-focus nudge; in Calm mode it's quieter still.
+ */
+export function chime(kind: 'start' | 'end' | 'warn' | 'anchor' = 'end') {
+  const { sound, calm } = useStore.getState().settings
+  if (!sound) return
   const ac = audio()
-  const notes = kind === 'start' ? [523.25, 659.25] : kind === 'warn' ? [440] : [659.25, 523.25, 783.99]
+  const notes = kind === 'start' ? [523.25, 659.25] : kind === 'warn' ? [440] : kind === 'anchor' ? [392, 523.25] : [659.25, 523.25, 783.99]
+  const peak = kind === 'anchor' ? (calm ? 0.06 : 0.1) : 0.18
   notes.forEach((f, i) => {
     const o = ac.createOscillator()
     const g = ac.createGain()
@@ -56,7 +61,7 @@ export function chime(kind: 'start' | 'end' | 'warn' = 'end') {
     o.frequency.value = f
     const t = ac.currentTime + i * 0.18
     g.gain.setValueAtTime(0, t)
-    g.gain.linearRampToValueAtTime(0.18, t + 0.02)
+    g.gain.linearRampToValueAtTime(peak, t + 0.02)
     g.gain.exponentialRampToValueAtTime(0.0001, t + 1.2)
     o.connect(g).connect(ac.destination)
     o.start(t)

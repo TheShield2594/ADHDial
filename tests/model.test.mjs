@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { register } from 'tsx/esm/api'
 
 register()
-const { applyOp, emptyData, enqueueOp, nextOccurrence, normalize, repeatLabel, takeBatch } = await import('../shared/model.ts')
+const { applyOp, emptyData, enqueueOp, isSnoozed, nextOccurrence, normalize, repeatLabel, takeBatch, upcoming } = await import('../shared/model.ts')
 
 const run = (d, ...ops) => ops.reduce(applyOp, d)
 const withTask = (task) => run(emptyData(), { type: 'addTask', args: { id: 't', now: 1, draft: { status: 'next', ...task } } })
@@ -322,4 +322,64 @@ test('timeline: tasks fill the gaps between events, in order, and say what will 
   assert.deepEqual(busy.map((b) => b.id), ['e1'])
   assert.deepEqual(overflow.map((t) => t.id), ['huge'])
   assert.equal(dayEnd(at(1), 18, 4), new Date(2026, 10, 30, 18).getTime(), 'before the day starts, it is still last night')
+})
+
+test('plan for any day and snooze: out of sight until the day, then on Today', async () => {
+  const { suggestTasks } = await import('../shared/model.ts')
+  const { parseOp } = await import('../shared/schema.ts')
+  let d = withTask({ title: 'Tax form', status: 'inbox' })
+  d = run(d, { type: 'snoozeTask', args: { id: 't', until: '2026-12-08', today: '2026-12-01' } })
+  let t = d.tasks[0]
+  assert.equal(t.snoozedUntil, '2026-12-08')
+  assert.equal(t.plannedFor, '2026-12-08', 'it comes back on Today that day')
+  assert.equal(t.status, 'next', 'snoozing sorts it out of the brain dump')
+  assert.ok(isSnoozed(t, '2026-12-01'))
+  assert.equal(suggestTasks(d, '2026-12-01', null).length, 0, 'never suggested while snoozed')
+  assert.ok(!isSnoozed(t, '2026-12-08'), 'back on its day')
+  assert.equal(suggestTasks(d, '2026-12-08', null)[0].id, 't')
+
+  // Planning it again (today, tomorrow, unplanned) ends the snooze.
+  assert.equal(run(d, { type: 'planForToday', args: { id: 't', today: '2026-12-01' } }).tasks[0].snoozedUntil, null)
+  assert.equal(run(d, { type: 'rollOver', args: { id: 't', today: '2026-12-01' } }).tasks[0].snoozedUntil, null)
+  assert.equal(run(d, { type: 'unsnoozeTask', args: { id: 't' } }).tasks[0].plannedFor, '2026-12-08', 'showing it now keeps the plan day')
+  // A snooze to today or earlier just plans it for today.
+  t = run(withTask({ title: 'x' }), { type: 'snoozeTask', args: { id: 't', until: '2026-12-01', today: '2026-12-01' } }).tasks[0]
+  assert.equal(t.plannedFor, '2026-12-01')
+  assert.equal(t.snoozedUntil, null)
+
+  assert.ok(parseOp({ type: 'snoozeTask', args: { id: 't', until: '2026-12-08', today: '2026-12-01' } }).ok)
+  assert.ok(!parseOp({ type: 'snoozeTask', args: { id: 't', until: 'next tuesday', today: '2026-12-01' } }).ok)
+  assert.equal(normalize({ tasks: [{ id: 'a', title: 'a', snoozedUntil: 'soon' }], projects: [], notes: [] }).tasks[0].snoozedUntil, null)
+})
+
+test('upcoming: day by day, most pressing reason once, repeats projected', () => {
+  let d = emptyData()
+  const add = (id, draft) => (d = run(d, { type: 'addTask', args: { id, now: 1, draft: { status: 'next', ...draft } } }))
+  add('due', { title: 'Rent', due: '2026-12-03', plannedFor: '2026-12-03' })
+  add('plan', { title: 'Call mum', plannedFor: '2026-12-02' })
+  add('wait', { title: 'Parcel', status: 'waiting', followUp: '2026-12-04' })
+  add('weekly', { title: 'Bins', plannedFor: '2026-12-02', repeat: { every: 1, unit: 'week' } })
+  add('later', { title: 'Far away', plannedFor: '2027-02-01' })
+  add('past', { title: 'Old', plannedFor: '2026-11-20' })
+  const days = upcoming(d, '2026-12-01', 14)
+  const on = (day) => days.find((x) => x.day === day)?.items.map((i) => `${i.task.id}:${i.kind}${i.projected ? '*' : ''}`) ?? []
+  assert.deepEqual(on('2026-12-02').sort(), ['plan:planned', 'weekly:repeat'])
+  assert.deepEqual(on('2026-12-03'), ['due:due'], 'due and planned on the same day reads as due, once')
+  assert.deepEqual(on('2026-12-04'), ['wait:followUp'])
+  assert.deepEqual(on('2026-12-09'), ['weekly:repeat*'])
+  assert.equal(on('2026-12-16').length, 0, 'only the next two weeks')
+  assert.deepEqual(upcoming(d, '2026-12-01', 21).find((x) => x.day === '2026-12-16')?.items.map((i) => i.task.id), ['weekly'])
+  assert.ok(!days.some((x) => x.items.some((i) => ['later', 'past'].includes(i.task.id))))
+  assert.deepEqual(days.map((x) => x.day), [...days.map((x) => x.day)].sort(), 'in date order')
+})
+
+test('new settings are kept in range', () => {
+  const s = (patch) => run(emptyData(), { type: 'updateSettings', args: { patch } }).settings
+  assert.equal(s({ blockCalendar: 'yahoo' }).blockCalendar, 'auto')
+  assert.equal(s({ blockCalendar: 'outlook' }).blockCalendar, 'outlook')
+  assert.equal(s({ timeAnchor: 45 }).timeAnchor, 0)
+  assert.equal(s({ timeAnchor: 30 }).timeAnchor, 30)
+  assert.equal(s({ anchorFrom: 99 }).anchorFrom, 24)
+  assert.equal(emptyData().settings.focusNudge, false, 'cues are off by default')
+  assert.equal(emptyData().settings.timeAnchor, 0)
 })

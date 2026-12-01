@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Archive, ArrowLeft, ChevronDown, ChevronUp, Plus, Trash2 } from 'lucide-react'
-import { byOrder, projectColor } from '../../shared/model'
+import { byOrder, isSnoozed, PALETTE, projectColor } from '../../shared/model'
+import { dayKey } from '../lib/util'
 import { useStore, type Project, type Status, type Task } from '../store'
 import { go } from '../lib/nav'
 import { Empty, Ring } from '../components/bits'
@@ -21,9 +22,10 @@ const COLUMNS: { status: Status; label: string; hint: string }[] = [
 /** The column a task shows in (brain-dump and waiting items sit in "Up next"). */
 const columnOf = (t: Task): Status => (t.status === 'inbox' || t.status === 'waiting' ? 'next' : t.status)
 
-/** A column's cards: her own order, except Done, which is newest first. */
+/** A column's cards: her own order, except Done, which is newest first. Snoozed cards wait in All tasks. */
 function cardsIn(tasks: Task[], projectId: string, s: Status): Task[] {
-  const mine = tasks.filter((t) => t.projectId === projectId && columnOf(t) === s)
+  const today = dayKey()
+  const mine = tasks.filter((t) => t.projectId === projectId && columnOf(t) === s && !isSnoozed(t, today))
   return s === 'done' ? mine.sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)) : mine.sort(byOrder)
 }
 
@@ -117,7 +119,8 @@ function useCardDrag(onDrop: (id: string, to: Status, before: string | null) => 
     onPointerDown: (e: React.PointerEvent) => {
       if (e.button !== 0 || pending.current) return
       // Buttons, checkboxes and the "Move to" menu keep working as themselves.
-      if ((e.target as HTMLElement).closest('button, input, select, textarea, a')) return
+      // (The card's title button covers the whole card, so a drag can start from it.)
+      if ((e.target as HTMLElement).closest('button:not(.task-open), input, select, textarea, a')) return
       const touch = e.pointerType === 'touch'
       const p: Pending = { id, pointerId: e.pointerId, x: e.clientX, y: e.clientY, touch, active: false }
       if (touch) p.timer = window.setTimeout(() => pending.current === p && activateRef.current(p.x, p.y), 350)
@@ -172,6 +175,51 @@ function NewProject({ onDone }: { onDone: () => void }) {
   )
 }
 
+const COLOR_NAMES = ['Blue', 'Sage', 'Amber', 'Lavender', 'Teal', 'Clay']
+/** Done shows this many cards at a time */
+const DONE_PAGE = 12
+
+/** Change a project's emoji and colour after it's made. Colours come only from the fixed palette. */
+function ProjectLook({ project, onDone }: { project: Project; onDone: () => void }) {
+  const updateProject = useStore((s) => s.updateProject)
+  const current = projectColor(project.color).toUpperCase()
+  return (
+    <section className="card project-look" aria-label="Emoji and colour">
+      <div className="field">
+        <span>Emoji</span>
+        <div className="emoji-row" role="radiogroup" aria-label="Emoji">
+          {EMOJIS.map((e) => (
+            <button key={e} type="button" role="radio" aria-checked={project.emoji === e} className={project.emoji === e ? 'on' : ''} onClick={() => updateProject(project.id, { emoji: e })}>
+              {e}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="field">
+        <span>Colour</span>
+        <div className="color-row" role="radiogroup" aria-label="Colour">
+          {PALETTE.map((c, i) => (
+            <button
+              key={c}
+              type="button"
+              role="radio"
+              aria-checked={current === c.toUpperCase()}
+              aria-label={COLOR_NAMES[i]}
+              title={COLOR_NAMES[i]}
+              className={`color-swatch ${current === c.toUpperCase() ? 'on' : ''}`}
+              style={{ ['--c' as string]: c }}
+              onClick={() => updateProject(project.id, { color: c })}
+            />
+          ))}
+        </div>
+      </div>
+      <button type="button" className="btn btn-sm btn-ghost" onClick={onDone}>
+        Done
+      </button>
+    </section>
+  )
+}
+
 function Board({ project }: { project: Project }) {
   const allTasks = useStore((s) => s.tasks)
   const settings = useStore((s) => s.settings)
@@ -192,10 +240,13 @@ function Board({ project }: { project: Project }) {
   }
   const [adding, setAdding] = useState<Status | null>(null)
   const [title, setTitle] = useState('')
+  const [styling, setStyling] = useState(false)
+  const [doneShown, setDoneShown] = useState(DONE_PAGE)
   const tasks = allTasks.filter((t) => t.projectId === project.id)
 
   const col = (s: Status): Task[] => cardsIn(allTasks, project.id, s)
   const done = tasks.filter((t) => t.status === 'done').length
+  const snoozed = tasks.filter((t) => isSnoozed(t, dayKey())).length
 
   return (
     <div className="page board-page">
@@ -207,7 +258,17 @@ function Board({ project }: { project: Project }) {
           <div>
             <p className="eyebrow">Project</p>
             <h1>
-              <span className="emoji">{project.emoji}</span>
+              <button
+                type="button"
+                className="emoji emoji-btn"
+                style={{ ['--c' as string]: projectColor(project.color) }}
+                aria-label="Change emoji and colour"
+                aria-expanded={styling}
+                title="Change emoji and colour"
+                onClick={() => setStyling(!styling)}
+              >
+                {project.emoji}
+              </button>
               <input className="h1-input" value={project.name} onChange={(e) => updateProject(project.id, { name: e.target.value })} aria-label="Project name" />
             </h1>
           </div>
@@ -232,6 +293,8 @@ function Board({ project }: { project: Project }) {
           </button>
         </div>
       </header>
+
+      {styling && <ProjectLook project={project} onDone={() => setStyling(false)} />}
 
       <label className="why">
         <span>💛 Why this matters</span>
@@ -258,7 +321,7 @@ function Board({ project }: { project: Project }) {
               </header>
               <p className="muted small">{overLimit ? 'Too many plates spinning — finish or park one?' : c.hint}</p>
               <div className="col-items">
-                {items.slice(0, c.status === 'done' ? 12 : undefined).map((t, i) => (
+                {items.slice(0, c.status === 'done' ? doneShown : undefined).map((t, i) => (
                   <div key={t.id} data-card={t.id} className={`board-card ${drag?.id === t.id ? 'dragging' : ''}`} {...cardProps(t.id)}>
                     <TaskRow task={t} showPlan hideProject />
                     <div className="card-move">
@@ -291,6 +354,11 @@ function Board({ project }: { project: Project }) {
                   </div>
                 ))}
               </div>
+              {c.status === 'done' && items.length > doneShown && (
+                <button className="add-card" onClick={() => setDoneShown(doneShown + DONE_PAGE)}>
+                  Show {Math.min(DONE_PAGE, items.length - doneShown)} more
+                </button>
+              )}
               {c.status !== 'done' &&
                 (adding === c.status ? (
                   <form
@@ -318,6 +386,11 @@ function Board({ project }: { project: Project }) {
           {tasks.find((t) => t.id === drag.id)?.title}
         </div>
       )}
+      {snoozed > 0 && (
+        <p className="muted small center">
+          {snoozed === 1 ? '1 card is' : `${snoozed} cards are`} snoozed until later. They come back on their day, or find them in <a href="#/tasks">All tasks</a>.
+        </p>
+      )}
       <p className="muted small center">
         Drag a card to another column or up and down within one (on a touch screen, press and hold it first), or use its “Move to” menu and arrows.
       </p>
@@ -334,7 +407,7 @@ export function Projects({ id }: { id?: string }) {
   if (project) return <Board project={project} />
 
   const visible = projects.filter((p) => p.archived === showArchived)
-  const loose = tasks.filter((t) => !t.projectId && (t.status === 'next' || t.status === 'doing'))
+  const loose = tasks.filter((t) => !t.projectId && (t.status === 'next' || t.status === 'doing') && !isSnoozed(t, dayKey()))
 
   return (
     <div className="page">

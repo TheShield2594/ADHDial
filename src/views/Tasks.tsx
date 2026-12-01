@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react'
-import { Search } from 'lucide-react'
+import { CalendarRange, LayoutList, Repeat as RepeatIcon, Search } from 'lucide-react'
 import { useStore, type Energy, type Status, type Task } from '../store'
+import { isSnoozed, upcoming, type UpcomingItem } from '../../shared/model'
 import { useNow } from '../lib/now'
-import { dayKey } from '../lib/util'
+import { useUI } from '../lib/nav'
+import { dayKey, prettyDay } from '../lib/util'
 import { ENERGY, Empty } from '../components/bits'
 import { TaskRow } from '../components/TaskRow'
 import { PageHelp } from '../components/Tour'
@@ -16,16 +18,67 @@ const TIMES: { label: string; min: number | null }[] = [
   { label: '1 hour', min: 60 },
 ]
 
-const GROUPS: { status: Status; label: string; hint: string; open: boolean }[] = [
+/** `snoozed` isn't a status: it's where snoozed tasks wait, so they're out of the way but never lost. */
+type Group = Status | 'snoozed'
+const GROUPS: { status: Group; label: string; hint: string; open: boolean }[] = [
   { status: 'doing', label: 'Doing', hint: 'Already started', open: true },
   { status: 'next', label: 'Up next', hint: 'Ready when you are', open: true },
   { status: 'waiting', label: 'Waiting on…', hint: 'Someone else’s move', open: true },
   { status: 'someday', label: 'Someday / maybe', hint: 'Parked, not forgotten', open: true },
   { status: 'inbox', label: 'Brain dump', hint: 'Not sorted yet', open: false },
+  { status: 'snoozed', label: 'Snoozed', hint: 'Back on their day', open: false },
   { status: 'done', label: 'Done', hint: 'Newest first', open: false },
 ]
 
 const DONE_PAGE = 20
+const UPCOMING_DAYS = 14
+
+const KIND_LABEL: Record<UpcomingItem['kind'], string> = { due: 'Due', followUp: 'Check back', planned: 'Planned', repeat: 'Repeats' }
+
+/** The next two weeks, day by day: plans, snoozes, deadlines, check-backs and repeats. */
+function Upcoming({ tasks, match, today }: { tasks: Task[]; match: (t: Task) => boolean; today: string }) {
+  const openTask = useUI((s) => s.openTask)
+  const days = useMemo(
+    () =>
+      upcoming({ tasks }, today, UPCOMING_DAYS)
+        .map((d) => ({ ...d, items: d.items.filter((i) => match(i.task)) }))
+        .filter((d) => d.items.length),
+    [tasks, match, today],
+  )
+  if (!days.length)
+    return (
+      <Empty emoji="🌤️" title="Nothing coming up">
+        Nothing planned, due or repeating in the next two weeks. Plan something for later from a task’s “Plan for…”.
+      </Empty>
+    )
+  return (
+    <div className="upcoming">
+      {days.map((d) => (
+        <section key={d.day} className="section upcoming-day" aria-labelledby={`day-${d.day}`}>
+          <div className="section-head">
+            <h2 id={`day-${d.day}`}>{prettyDay(d.day)}</h2>
+            <span className="count">{d.items.length}</span>
+          </div>
+          <div className="list">
+            {d.items.map((i) =>
+              i.projected ? (
+                <button key={`${i.task.id}:${d.day}`} type="button" className="upcoming-ghost" onClick={() => openTask(i.task.id)}>
+                  <RepeatIcon size={14} aria-hidden="true" /> {i.task.title}
+                  <span className="muted small"> · repeats</span>
+                </button>
+              ) : (
+                <div key={i.task.id} className="upcoming-item">
+                  <span className={`upcoming-kind kind-${i.kind}`}>{KIND_LABEL[i.kind]}</span>
+                  <TaskRow task={i.task} />
+                </div>
+              ),
+            )}
+          </div>
+        </section>
+      ))}
+    </div>
+  )
+}
 
 /**
  * Every task in one place, so nothing parked in Someday (or without a project) ever vanishes.
@@ -40,14 +93,18 @@ export function Tasks() {
   const [minutes, setMinutes] = useState<number | null>(null)
   const [project, setProject] = useState<string>('')
   const [doneShown, setDoneShown] = useState(DONE_PAGE)
+  const [mode, setMode] = useState<'status' | 'upcoming'>('status')
 
-  const groups = useMemo(() => {
+  const match = useMemo(() => {
     const lq = q.trim().toLowerCase()
-    const match = (t: Task) =>
+    return (t: Task) =>
       (!lq || t.title.toLowerCase().includes(lq) || t.notes.toLowerCase().includes(lq) || t.waitingOn.toLowerCase().includes(lq)) &&
       (!energy || t.energy === energy) &&
       (minutes == null || t.estimate == null || t.estimate - t.spent <= minutes) &&
       (!project || (project === 'none' ? !t.projectId : t.projectId === project))
+  }, [q, energy, minutes, project])
+
+  const groups = useMemo(() => {
     // Today first, then the nearest real deadline, then newest.
     const rank = (t: Task) => [t.plannedFor && t.plannedFor <= today ? 0 : 1, t.due ?? '9999-99-99', -t.createdAt] as const
     const order = (a: Task, b: Task) => {
@@ -58,11 +115,17 @@ export function Tasks() {
     const byDone = (a: Task, b: Task) => (b.doneAt ?? 0) - (a.doneAt ?? 0)
     // Waiting: the soonest check-back first; ones with no date after.
     const byFollowUp = (a: Task, b: Task) => (a.followUp ?? '9999-99-99').localeCompare(b.followUp ?? '9999-99-99') || order(a, b)
+    const bySnooze = (a: Task, b: Task) => a.snoozedUntil!.localeCompare(b.snoozedUntil!) || order(a, b)
     return GROUPS.map((g) => ({
       ...g,
-      items: shown.filter((t) => t.status === g.status).sort(g.status === 'done' ? byDone : g.status === 'waiting' ? byFollowUp : order),
+      items:
+        g.status === 'snoozed'
+          ? shown.filter((t) => isSnoozed(t, today)).sort(bySnooze)
+          : shown
+              .filter((t) => t.status === g.status && !isSnoozed(t, today))
+              .sort(g.status === 'done' ? byDone : g.status === 'waiting' ? byFollowUp : order),
     }))
-  }, [tasks, q, energy, minutes, project, today])
+  }, [tasks, match, today])
 
   const filtering = !!(q.trim() || energy || minutes != null || project)
   const filterKey = filtering ? JSON.stringify([q.trim().toLowerCase(), energy, minutes, project]) : ''
@@ -79,6 +142,15 @@ export function Tasks() {
           </div>
         </div>
       </header>
+
+      <div className="seg" role="radiogroup" aria-label="Show tasks">
+        <button role="radio" aria-checked={mode === 'status'} className={`seg-btn ${mode === 'status' ? 'on' : ''}`} onClick={() => setMode('status')}>
+          <LayoutList size={16} /> By status
+        </button>
+        <button role="radio" aria-checked={mode === 'upcoming'} className={`seg-btn ${mode === 'upcoming' ? 'on' : ''}`} onClick={() => setMode('upcoming')}>
+          <CalendarRange size={16} /> Upcoming
+        </button>
+      </div>
 
       <section className="card task-filters" data-tour="tasks">
         <div className="search">
@@ -133,7 +205,9 @@ export function Tasks() {
         )}
       </section>
 
-      {tasks.length === 0 ? (
+      {mode === 'upcoming' ? (
+        <Upcoming tasks={tasks} match={match} today={today} />
+      ) : tasks.length === 0 ? (
         <Empty emoji="🗒️" title="No tasks yet">
           Brain-dump anything with ⌘K and it lands here.
         </Empty>
@@ -148,6 +222,9 @@ export function Tasks() {
                 <span className="muted small">{g.hint}</span>
               </summary>
               <div className="list">
+                {g.status === 'snoozed' && (
+                  <p className="muted small">Out of your other lists until their day, when they show up on Today.</p>
+                )}
                 {(g.status === 'done' ? g.items.slice(0, doneShown) : g.items).map((t) => (
                   <TaskRow key={t.id} task={t} showPlan={g.status !== 'done'} compact={g.status === 'done'} />
                 ))}

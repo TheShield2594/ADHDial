@@ -99,6 +99,8 @@ export interface Task {
   waitingOn: string
   /** Waiting status: the day it comes back to Today to check on (YYYY-MM-DD) */
   followUp: string | null
+  /** Snoozed: kept out of every list until this day (YYYY-MM-DD), when it shows up on Today */
+  snoozedUntil: string | null
 }
 
 export interface Project {
@@ -134,6 +136,11 @@ export interface FocusLog {
 }
 
 export type Scheme = 'ocean' | 'sand' | 'lavender'
+/** Which connected calendar gets time blocks. `auto`: Google when it's connected, else Outlook. */
+export type BlockCalendar = 'auto' | 'googlecalendar' | 'outlook'
+export const BLOCK_CALENDARS: BlockCalendar[] = ['auto', 'googlecalendar', 'outlook']
+/** Minutes between time-anchor chimes, or 0 for none */
+export const ANCHOR_INTERVALS = [0, 30, 60] as const
 
 export interface Settings {
   theme: 'auto' | 'light' | 'dark'
@@ -154,6 +161,15 @@ export interface Settings {
   dayEndsAt: number
   /** Weekday (0 = Sunday) for a gentle weekly-review nudge on Today, or null for none */
   reviewDay: number | null
+  /** Where time blocks are written when more than one calendar is connected */
+  blockCalendar: BlockCalendar
+  /** Time anchor: a soft chime every 30 or 60 minutes ("it's 3:30"), or 0 for off */
+  timeAnchor: number
+  /** Hours (0–24) the time anchor is on: from `anchorFrom` until `anchorTo` */
+  anchorFrom: number
+  anchorTo: number
+  /** After about 90 minutes of unbroken focus, a gentle "stand up, drink some water" */
+  focusNudge: boolean
 }
 
 export interface Data {
@@ -201,6 +217,11 @@ export const defaultSettings: Settings = {
   dayStartsAt: 4,
   dayEndsAt: 18,
   reviewDay: null,
+  blockCalendar: 'auto',
+  timeAnchor: 0,
+  anchorFrom: 9,
+  anchorTo: 17,
+  focusNudge: false,
 }
 
 /* ───────────── dates ───────────── */
@@ -215,9 +236,23 @@ export function safeWeekday(d: unknown): number | null {
   return typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6 ? d : null
 }
 
+/** A whole hour from 0 to 24, or `dflt`. */
+const safeHour = (h: unknown, dflt: number) => (typeof h === 'number' && Number.isFinite(h) ? Math.min(24, Math.max(0, Math.round(h))) : dflt)
+
 /** Settings from anywhere (a client patch, a backup), with every bounded field kept in range. */
 function cleanSettings(s: Settings): Settings {
-  return { ...s, timezone: safeTimeZone(s.timezone), dayStartsAt: safeDayStart(s.dayStartsAt), dayEndsAt: safeDayEnd(s.dayEndsAt), reviewDay: safeWeekday(s.reviewDay) }
+  return {
+    ...s,
+    timezone: safeTimeZone(s.timezone),
+    dayStartsAt: safeDayStart(s.dayStartsAt),
+    dayEndsAt: safeDayEnd(s.dayEndsAt),
+    reviewDay: safeWeekday(s.reviewDay),
+    blockCalendar: BLOCK_CALENDARS.includes(s.blockCalendar) ? s.blockCalendar : 'auto',
+    timeAnchor: (ANCHOR_INTERVALS as readonly number[]).includes(s.timeAnchor) ? s.timeAnchor : 0,
+    anchorFrom: safeHour(s.anchorFrom, defaultSettings.anchorFrom),
+    anchorTo: safeHour(s.anchorTo, defaultSettings.anchorTo),
+    focusNudge: !!s.focusNudge,
+  }
 }
 
 /** A valid IANA zone, or 'UTC'. Settings come from clients and backups, so never trust them blindly. */
@@ -480,6 +515,7 @@ export function newTask(id: string, now: number, d: Draft): Task {
     order: -now,
     waitingOn: '',
     followUp: null,
+    snoozedUntil: null,
     ...d,
   }
 }
@@ -668,12 +704,34 @@ export const ops = {
       big: asBig,
       // Planning it means it's ready: out of the brain dump, Someday, or waiting.
       status: t.status === 'inbox' || t.status === 'someday' || t.status === 'waiting' ? 'next' : t.status,
+      snoozedUntil: null,
     }))
   },
-  unplan: (d: Data, a: { id: string }): Data => mapTask(d, a.id, (t) => ({ ...t, plannedFor: null, big: false })),
+  unplan: (d: Data, a: { id: string }): Data => mapTask(d, a.id, (t) => ({ ...t, plannedFor: null, big: false, snoozedUntil: null })),
   /** "Tomorrow": counts as a carry, unless the day it was planned for was already counted. */
   rollOver: (d: Data, a: { id: string; today: string }): Data =>
-    mapTask(d, a.id, (t) => ({ ...countCarry(t, a.today), plannedFor: addDays(a.today, 1), big: false })),
+    mapTask(d, a.id, (t) => ({ ...countCarry(t, a.today), plannedFor: addDays(a.today, 1), big: false, snoozedUntil: null })),
+  /**
+   * "Not until then": out of every list until `until`, when it shows up on Today. Like planning
+   * it for that day, so it's ready (out of the brain dump, Someday or waiting) and keeps its carries.
+   * A day that isn't after `today` just plans it for today.
+   */
+  snoozeTask: (d: Data, a: { id: string; until: string; today: string }): Data => {
+    if (a.until <= a.today) return ops.planForToday(d, { id: a.id, today: a.today })
+    return mapTask(d, a.id, (t) =>
+      t.status === 'done'
+        ? t
+        : {
+            ...countCarry(t, addDays(a.today, -1)),
+            plannedFor: a.until,
+            big: false,
+            snoozedUntil: a.until,
+            status: t.status === 'inbox' || t.status === 'someday' || t.status === 'waiting' ? 'next' : t.status,
+          },
+    )
+  },
+  /** Back in the lists now; its plan day stays as it was. */
+  unsnoozeTask: (d: Data, a: { id: string }): Data => mapTask(d, a.id, (t) => (t.snoozedUntil ? { ...t, snoozedUntil: null } : t)),
   /**
    * A task planned for an earlier day is still open: count that day once, however often this
    * runs and on however many devices. Its plan stays put, so "Came along from before" still asks.
@@ -814,6 +872,7 @@ export function normalizeTask(t: Task, now = Date.now()): Task {
     order: num(t.order, -num(t.createdAt, now)),
     waitingOn: str(t.waitingOn),
     followUp: typeof t.followUp === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.followUp) ? t.followUp : null,
+    snoozedUntil: typeof t.snoozedUntil === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.snoozedUntil) ? t.snoozedUntil : null,
   })
 }
 
@@ -853,10 +912,60 @@ export const byOrder = (a: Task, b: Task) => a.order - b.order || b.createdAt - 
 
 /* ───────────── queries shared by UI + MCP ───────────── */
 
+/** Snoozed and its day hasn't come yet: kept out of every list. */
+export const isSnoozed = (t: Task, today: string) => !!t.snoozedUntil && t.snoozedUntil > today && t.status !== 'done'
+
+export type UpcomingKind = 'planned' | 'due' | 'followUp' | 'repeat'
+export interface UpcomingItem {
+  task: Task
+  kind: UpcomingKind
+  /** A later round of a repeating task, worked out from its rule (no task exists for it yet) */
+  projected?: boolean
+}
+export interface UpcomingDay {
+  day: string
+  items: UpcomingItem[]
+}
+
+/**
+ * What's coming over the next `days` days (tomorrow onwards), day by day: tasks planned or
+ * snoozed until then, real deadlines, waiting tasks to check back on, and later rounds of
+ * repeating tasks. A task shows once a day, under its most pressing reason. Empty days are left out.
+ */
+export function upcoming(d: Pick<Data, 'tasks'>, today: string, days = 14): UpcomingDay[] {
+  const last = addDays(today, days)
+  const inRange = (k: string | null): k is string => !!k && k > today && k <= last
+  const byDay = new Map<string, UpcomingItem[]>()
+  const put = (day: string, item: UpcomingItem) => {
+    const list = byDay.get(day) ?? []
+    if (!list.some((x) => x.task.id === item.task.id)) byDay.set(day, [...list, item])
+  }
+  const open = d.tasks.filter((t) => t.status !== 'done')
+  // Most pressing first, so a task due and planned on the same day reads as "due".
+  for (const t of open) if (inRange(t.due)) put(t.due, { task: t, kind: 'due' })
+  for (const t of open) if (t.status === 'waiting' && inRange(t.followUp)) put(t.followUp, { task: t, kind: 'followUp' })
+  for (const t of open) if (t.status !== 'waiting' && inRange(t.plannedFor)) put(t.plannedFor, { task: t, kind: t.repeat ? 'repeat' : 'planned' })
+  // Later rounds of a repeating task, as long as they follow a schedule (not "after I finish").
+  for (const t of open) {
+    const r = safeRepeat(t.repeat)
+    const anchor = t.due ?? t.plannedFor
+    if (!r || r.from === 'done' || !anchor) continue
+    let k = anchor
+    for (let i = 0; i < 60; i++) {
+      k = nextOccurrence(r, k, k)
+      if (k > last) break
+      if (k > today) put(k, { task: t, kind: 'repeat', projected: true })
+    }
+  }
+  const rank: Record<UpcomingKind, number> = { due: 0, followUp: 1, planned: 2, repeat: 2 }
+  const inOrder = (a: UpcomingItem, b: UpcomingItem) => rank[a.kind] - rank[b.kind] || Number(!!a.projected) - Number(!!b.projected) || byOrder(a.task, b.task)
+  return [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, items]) => ({ day, items: items.sort(inOrder) }))
+}
+
 /** "What should I do right now?" — Big 3 first, then energy match, then short tasks on low days. */
 export function suggestTasks(d: Data, today: string, energy: Energy | null, minutes?: number): Task[] {
-  // Waiting tasks are someone else's move, so they're never suggested.
-  const open = d.tasks.filter((t) => t.status === 'next' || t.status === 'doing')
+  // Waiting tasks are someone else's move, and snoozed ones asked to wait, so neither is suggested.
+  const open = d.tasks.filter((t) => (t.status === 'next' || t.status === 'doing') && !isSnoozed(t, today))
   const fits = (t: Task) => minutes == null || t.estimate == null || t.estimate - t.spent <= minutes
   const score = (t: Task) =>
     (t.plannedFor === today ? 4 : 0) +

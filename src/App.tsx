@@ -20,6 +20,7 @@ import { Auth } from './views/Auth'
 import { Tour } from './components/Tour'
 import { startTour } from './lib/tour'
 import { ToastHost } from './components/Toast'
+import { useChimes } from './lib/chimes'
 
 function Welcome() {
   const syncStatus = useStore((s) => s.syncStatus)
@@ -96,6 +97,7 @@ export default function App() {
   const openTaskId = useUI((s) => s.openTaskId)
   useTheme()
   useFocusEngine()
+  useChimes()
 
   useEffect(() => {
     window.scrollTo(0, 0)
