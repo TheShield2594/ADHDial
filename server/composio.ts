@@ -164,7 +164,12 @@ export class AppBridge {
   /** Returns a URL the user opens once to grant access to that app. */
   async connect(slug: string): Promise<string> {
     if (!isApp(slug)) throw new Error('Unknown app.')
-    const req = await this.need().toolkits.authorize(this.userId, slug)
+    const c = this.need()
+    // Composio retired the endpoint `toolkits.authorize` uses for its managed OAuth apps, so we
+    // find (or create) the project's auth config for the app and ask for a hosted sign-in link.
+    let authConfigId = (await c.authConfigs.list({ toolkit: slug })).items[0]?.id
+    if (!authConfigId) authConfigId = (await c.authConfigs.create(slug, { type: 'use_composio_managed_auth', name: `${APP.get(slug)!.name} (ADHDial)` })).id
+    const req = await c.connectedAccounts.link(this.userId, authConfigId)
     if (!req.redirectUrl) throw new Error('Composio did not return a sign-in link.')
     this.accounts = null
     return req.redirectUrl
