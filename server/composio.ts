@@ -24,17 +24,43 @@ export interface CalEvent {
 
 type Schema = { properties?: Record<string, unknown> }
 
+/** One Composio client + caches shared by every account. */
+export class ComposioHub {
+  readonly c: Composio | null
+  readonly schemas = new Map<string, Set<string>>()
+  private bridges = new Map<string, CalendarBridge>()
+
+  constructor(
+    apiKey: string | undefined,
+    private prefix = 'adhdial',
+  ) {
+    this.c = apiKey ? new Composio({ apiKey, allowTracking: false }) : null
+  }
+
+  get configured() {
+    return !!this.c
+  }
+
+  /** Each ADHDial account is its own Composio user, so calendars never mix. */
+  forUser(userId: string): CalendarBridge {
+    let b = this.bridges.get(userId)
+    if (!b) this.bridges.set(userId, (b = new CalendarBridge(this, `${this.prefix}-${userId}`)))
+    return b
+  }
+}
+
 export class CalendarBridge {
   private c: Composio | null
-  private schemas = new Map<string, Set<string>>()
+  private schemas: Map<string, Set<string>>
   private cache = new Map<string, { at: number; events: CalEvent[] }>()
   private mcpSession: { url: string; headers: Record<string, string> } | null = null
 
   constructor(
-    apiKey: string | undefined,
+    hub: ComposioHub,
     private userId: string,
   ) {
-    this.c = apiKey ? new Composio({ apiKey, allowTracking: false }) : null
+    this.c = hub.c
+    this.schemas = hub.schemas
   }
 
   get configured() {

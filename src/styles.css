@@ -525,6 +525,77 @@ kbd {
   font-size: 0.92rem;
 }
 
+/* ─── accounts ─── */
+.auth-card {
+  width: min(440px, 100%);
+}
+.auth-card .brand-name {
+  font-size: 1.5rem;
+}
+.auth-form {
+  display: grid;
+  gap: 1rem;
+}
+.auth-form .field small {
+  font-size: 0.8rem;
+}
+.form-error {
+  background: var(--coral-soft);
+  color: var(--ink);
+  border-radius: var(--r-sm);
+  padding: 0.6rem 0.8rem;
+  font-size: 0.9rem;
+}
+.people {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.people li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+.fresh-token {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.9rem;
+  border-radius: var(--r-sm);
+  background: var(--mint-soft);
+}
+.avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--violet);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.acct {
+  display: grid;
+  line-height: 1.2;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acct small {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 0.75rem;
+}
+
 /* ─── shell ─── */
 .shell {
   display: grid;

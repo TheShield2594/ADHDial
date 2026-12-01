@@ -19,7 +19,15 @@ import { uid } from './lib/util'
 
 export type { CheckIn, Draft, Energy, FocusLog, Note, Project, Settings, Status, Step, Task } from '../shared/model'
 
-export type SyncStatus = 'local' | 'connecting' | 'synced' | 'saving' | 'offline' | 'locked'
+export type SyncStatus = 'local' | 'connecting' | 'synced' | 'saving' | 'offline' | 'signedout'
+
+export interface Account {
+  id: string
+  email: string
+  name: string
+  role: 'admin' | 'member'
+  createdAt: number
+}
 
 interface Actions {
   addTask: (d: Draft) => string
@@ -56,6 +64,8 @@ interface State extends Data, Actions {
   pending: Op[]
   /** Server version our data is based on */
   version: number
+  /** Signed-in account (null in local-only mode) */
+  account: Account | null
 }
 
 /** Hook the sync engine installs to hear about every local op. */
@@ -90,6 +100,7 @@ export const useStore = create<State>()(
         syncStatus: 'local',
         pending: [],
         version: 0,
+        account: null,
 
         addTask: (draft) => {
           const id = uid()
@@ -140,13 +151,13 @@ export const useStore = create<State>()(
     },
     {
       name: 'adhdial-v1',
-      version: 2,
-      partialize: (s) => ({ ...pickData(s), pending: s.pending, version: s.version }),
+      version: 3,
+      partialize: (s) => ({ ...pickData(s), pending: s.pending, version: s.version, account: s.account }),
       migrate: (persisted) => {
         // v1 had no timezone / pending / version — normalize fills the gaps
         const p = persisted as Partial<State>
         try {
-          return { ...normalize(p), pending: p.pending ?? [], version: p.version ?? 0 } as unknown as State
+          return { ...normalize(p), pending: p.pending ?? [], version: p.version ?? 0, account: p.account ?? null } as unknown as State
         } catch {
           return p as State
         }

@@ -42,7 +42,7 @@ export function SyncBadge() {
     synced: { Icon: Cloud, label: 'Synced', cls: 'ok' },
     saving: { Icon: RefreshCw, label: 'Saving…', cls: 'ok' },
     offline: { Icon: CloudOff, label: 'Offline — will sync', cls: 'warn' },
-    locked: { Icon: CloudOff, label: 'Locked', cls: 'warn' },
+    signedout: { Icon: CloudOff, label: 'Signed out', cls: 'warn' },
   }[s]
   return (
     <a href="#/settings" className={`sync-badge ${map.cls}`} title="Sync status — see Settings › Connections">
@@ -54,6 +54,7 @@ export function SyncBadge() {
 export function Sidebar({ current }: { current: View }) {
   const inboxCount = useStore((s) => s.tasks.filter((t) => t.status === 'inbox').length)
   const setPalette = useUI((s) => s.setPalette)
+  const account = useStore((s) => s.account)
   return (
     <nav className="sidebar" aria-label="Main">
       <div className="brand" onClick={() => go('today')}>
@@ -82,8 +83,11 @@ export function Sidebar({ current }: { current: View }) {
         <FocusPill />
         <SyncBadge />
         <a href="#/settings" className={current === 'settings' ? 'active' : ''}>
-          <Settings size={19} />
-          <span>Settings</span>
+          {account ? <span className="avatar">{(account.name || account.email)[0].toUpperCase()}</span> : <Settings size={19} />}
+          <span className="acct">
+            {account ? (account.name || account.email) : 'Settings'}
+            {account && <small>Settings</small>}
+          </span>
         </a>
       </div>
     </nav>

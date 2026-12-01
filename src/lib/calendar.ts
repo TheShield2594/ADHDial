@@ -18,7 +18,7 @@ export function useCalendar(date?: string) {
   const [events, setEvents] = useState<CalEvent[]>([])
   const [available, setAvailable] = useState(false)
   useEffect(() => {
-    if (!serverInfo()?.composio || status === 'local' || status === 'locked' || status === 'connecting') return
+    if (!serverInfo()?.composio || status === 'local' || status === 'signedout' || status === 'connecting') return
     let alive = true
     const load = () =>
       api<{ available: boolean; events: CalEvent[] }>(`/api/calendar${date ? `?date=${date}` : ''}`)

@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { addDays, ENERGIES, STATUSES, suggestTasks, type Data, type Energy, type Op, type Task } from '../shared/model.ts'
 import type { DB } from './db.ts'
 import { uid } from './db.ts'
-import type { CalendarBridge } from './composio.ts'
+import type { ComposioHub } from './composio.ts'
 import { dayRange, fmtTime, zoned } from './time.ts'
 
 const INSTRUCTIONS = `ADHDial is the personal task, project and notes system of someone with ADHD.
@@ -22,7 +22,16 @@ const fail = (msg: string) => ({ content: [{ type: 'text' as const, text: msg }]
 
 class UserError extends Error {}
 
-export function createMcpServer(db: DB, cal: CalendarBridge) {
+/** An MCP server scoped to one ADHDial account (resolved from its personal API token). */
+export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
+  const db = {
+    get data() {
+      return store.load(userId).data
+    },
+    today: () => store.today(userId),
+    apply: (ops: Op[]) => store.apply(userId, ops),
+  }
+  const cal = hub.forUser(userId)
   const server = new McpServer({ name: 'adhdial', version: '1.0.0' }, { instructions: INSTRUCTIONS })
 
   const tz = () => db.data.settings.timezone || 'UTC'

@@ -1,109 +1,277 @@
-import express, { type NextFunction, type Request, type Response } from 'express'
-import { timingSafeEqual } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import express, { type Request, type Response } from 'express'
+import { existsSync, readFileSync, renameSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { ops as OPS, type Op } from '../shared/model.ts'
-import { DB } from './db.ts'
-import { CalendarBridge } from './composio.ts'
+import { normalize, ops as OPS, type Op } from '../shared/model.ts'
+import { DB, secret, type Role, type User } from './db.ts'
+import {
+  adminOnly,
+  authenticate,
+  clearSessionCookie,
+  COOKIE,
+  dummyVerify,
+  emailOk,
+  hashPassword,
+  limited,
+  passwordProblem,
+  readCookie,
+  SESSION_TTL,
+  sessionOnly,
+  setSessionCookie,
+  verifyPassword,
+} from './auth.ts'
+import { ComposioHub } from './composio.ts'
 import { createMcpServer } from './mcp.ts'
 import { dayRange } from './time.ts'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.PORT ?? 8787)
 const HOST = process.env.HOST ?? '0.0.0.0'
-const TOKEN = process.env.ADHDIAL_TOKEN ?? ''
 const DATA_DIR = path.resolve(process.env.DATA_DIR ?? path.join(root, 'data'))
-const VERSION = '1.0.0'
-
-const loopback = ['127.0.0.1', 'localhost', '::1'].includes(HOST)
-if (!TOKEN && !loopback) {
-  console.error('Refusing to start: set ADHDIAL_TOKEN (a long random secret) before exposing ADHDial beyond localhost.')
-  process.exit(1)
-}
+const ALLOW_SIGNUP = process.env.ALLOW_SIGNUP === 'true'
+const VERSION = '1.1.0'
 
 const db = new DB(DATA_DIR)
-await db.load()
-const cal = new CalendarBridge(process.env.COMPOSIO_API_KEY, process.env.COMPOSIO_USER_ID ?? 'adhdial-user')
+const hub = new ComposioHub(process.env.COMPOSIO_API_KEY, process.env.COMPOSIO_USER_PREFIX ?? 'adhdial')
+
+/**
+ * First-run protection: until an admin exists, creating the first account needs a setup code
+ * that only someone with access to the server logs (or env) can see.
+ */
+const setupCode = process.env.ADHDIAL_SETUP_CODE || secret(9)
 
 const app = express()
 app.disable('x-powered-by')
+app.set('trust proxy', 'loopback, linklocal, uniquelocal')
 app.use(express.json({ limit: '10mb' }))
-
-/* ───────────── auth ───────────── */
-
-function tokenFrom(req: Request): string {
-  const h = req.headers.authorization ?? ''
-  if (h.toLowerCase().startsWith('bearer ')) return h.slice(7).trim()
-  // Some MCP clients only accept a URL. Header auth is preferred; the query fallback is for those.
-  return typeof req.query.key === 'string' ? req.query.key : ''
-}
-
-function auth(req: Request, res: Response, next: NextFunction) {
-  if (!TOKEN) return next()
-  const got = Buffer.from(tokenFrom(req))
-  const want = Buffer.from(TOKEN)
-  if (got.length === want.length && timingSafeEqual(got, want)) return next()
-  res.status(401).json({ error: 'unauthorized' })
-}
-
-/* ───────────── app sync API ───────────── */
-
-app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, authRequired: !!TOKEN, composio: cal.configured, version: VERSION })
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('Referrer-Policy', 'same-origin')
+  res.setHeader('X-Frame-Options', 'DENY')
+  next()
 })
 
+const auth = authenticate(db)
+const publicUser = (u: User) => ({ id: u.id, email: u.email, name: u.name, role: u.role, createdAt: u.createdAt })
+const baseUrl = (req: Request) => process.env.PUBLIC_URL?.replace(/\/$/, '') || `${req.protocol}://${req.get('host')}`
+const bad = (res: Response, error: string, code = 400) => void res.status(code).json({ error })
+const ip = (req: Request) => req.ip ?? 'unknown'
+
+function startSession(req: Request, res: Response, u: User) {
+  setSessionCookie(req, res, db.createSession(u.id, SESSION_TTL, req.headers['user-agent'] ?? ''))
+  res.json({ user: publicUser(u) })
+}
+
+/* ───────────── public ───────────── */
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, version: VERSION, composio: hub.configured, needsSetup: db.userCount() === 0, signupOpen: ALLOW_SIGNUP })
+})
+
+/** Create the first (admin) account. */
+app.post('/api/auth/setup', async (req, res) => {
+  if (db.userCount() > 0) return bad(res, 'Already set up — sign in instead.', 409)
+  if (limited(`setup:${ip(req)}`, 10)) return bad(res, 'Too many attempts. Try again in a few minutes.', 429)
+  const { name, email, password, code } = req.body ?? {}
+  if (code !== setupCode) return bad(res, 'That setup code is wrong. It’s printed in the server log (or set via ADHDIAL_SETUP_CODE).')
+  if (!emailOk(email)) return bad(res, 'Please enter a valid email.')
+  const pwErr = passwordProblem(password)
+  if (pwErr) return bad(res, pwErr)
+  const u = db.createUser({ email, name: String(name ?? ''), passwordHash: await hashPassword(password), role: 'admin' }, legacyData())
+  console.log(`✓ Admin account created for ${u.email}`)
+  startSession(req, res, u)
+})
+
+app.post('/api/auth/login', async (req, res) => {
+  const { email, password } = req.body ?? {}
+  if (typeof email !== 'string' || typeof password !== 'string') return bad(res, 'Email and password, please.')
+  if (limited(`login:${ip(req)}`, 20) || limited(`login:${email.toLowerCase()}`, 8)) return bad(res, 'Too many attempts. Take a breather and try again in 15 minutes.', 429)
+  const found = db.userWithHash(email)
+  const ok = found ? await verifyPassword(password, found.hash) : await dummyVerify(password)
+  if (!found || !ok) return bad(res, 'That email and password don’t match.', 401)
+  startSession(req, res, found.user)
+})
+
+app.post('/api/auth/logout', (req, res) => {
+  const sid = readCookie(req, COOKIE)
+  if (sid) db.deleteSession(sid)
+  clearSessionCookie(req, res)
+  res.json({ ok: true })
+})
+
+/** Check an invite or reset link before showing the form. */
+app.get('/api/auth/link/:kind/:code', (req, res) => {
+  const kind = req.params.kind === 'reset' ? 'reset' : 'invite'
+  const inv = db.findInvite(String(req.params.code), kind)
+  if (!inv) return bad(res, 'This link has expired or was already used. Ask for a new one.', 404)
+  const u = inv.userId ? db.userById(inv.userId) : null
+  res.json({ kind, email: u?.email ?? inv.email ?? null })
+})
+
+app.post('/api/auth/register', async (req, res) => {
+  if (limited(`register:${ip(req)}`, 10)) return bad(res, 'Too many attempts. Try again later.', 429)
+  const { name, email, password, invite } = req.body ?? {}
+  const inv = typeof invite === 'string' ? db.findInvite(invite, 'invite') : null
+  if (!inv && !ALLOW_SIGNUP) return bad(res, 'You need an invite link to join this ADHDial.', 403)
+  if (!emailOk(email)) return bad(res, 'Please enter a valid email.')
+  const pwErr = passwordProblem(password)
+  if (pwErr) return bad(res, pwErr)
+  if (db.userWithHash(email)) return bad(res, 'There’s already an account with that email — try signing in.', 409)
+  const u = db.createUser({ email, name: String(name ?? ''), passwordHash: await hashPassword(password), role: (inv?.role as Role) ?? 'member' })
+  if (inv) db.useInvite(inv.id)
+  startSession(req, res, u)
+})
+
+app.post('/api/auth/reset', async (req, res) => {
+  if (limited(`reset:${ip(req)}`, 10)) return bad(res, 'Too many attempts. Try again later.', 429)
+  const { code, password } = req.body ?? {}
+  const inv = typeof code === 'string' ? db.findInvite(code, 'reset') : null
+  if (!inv?.userId) return bad(res, 'This reset link has expired or was already used.', 404)
+  const pwErr = passwordProblem(password)
+  if (pwErr) return bad(res, pwErr)
+  db.updateUser(inv.userId, { passwordHash: await hashPassword(password) })
+  db.useInvite(inv.id)
+  db.deleteSessionsFor(inv.userId) // sign out everywhere else
+  startSession(req, res, db.userById(inv.userId)!)
+})
+
+/* ───────────── account ───────────── */
+
+app.get('/api/auth/me', auth, (req, res) => res.json({ user: publicUser(req.user!) }))
+
+app.patch('/api/account', auth, sessionOnly, (req, res) => {
+  const { name, email } = req.body ?? {}
+  if (email !== undefined) {
+    if (!emailOk(email)) return bad(res, 'Please enter a valid email.')
+    const other = db.userWithHash(email)
+    if (other && other.user.id !== req.user!.id) return bad(res, 'Another account uses that email.', 409)
+  }
+  db.updateUser(req.user!.id, { name: typeof name === 'string' ? name : undefined, email })
+  res.json({ user: publicUser(db.userById(req.user!.id)!) })
+})
+
+app.post('/api/account/password', auth, sessionOnly, async (req, res) => {
+  const { current, next } = req.body ?? {}
+  if (limited(`pw:${req.user!.id}`, 8)) return bad(res, 'Too many attempts. Try again later.', 429)
+  if (typeof current !== 'string' || !(await verifyPassword(current, db.passwordHash(req.user!.id)))) return bad(res, 'Your current password isn’t right.', 401)
+  const pwErr = passwordProblem(next)
+  if (pwErr) return bad(res, pwErr)
+  db.updateUser(req.user!.id, { passwordHash: await hashPassword(next) })
+  db.deleteSessionsFor(req.user!.id, readCookie(req, COOKIE) ?? undefined)
+  res.json({ ok: true })
+})
+
+app.post('/api/account/logout-everywhere', auth, sessionOnly, (req, res) => {
+  db.deleteSessionsFor(req.user!.id, readCookie(req, COOKIE) ?? undefined)
+  res.json({ ok: true })
+})
+
+/* ───────────── personal API tokens (Grok / MCP) ───────────── */
+
+app.get('/api/tokens', auth, sessionOnly, (req, res) => res.json({ tokens: db.listApiTokens(req.user!.id) }))
+app.post('/api/tokens', auth, sessionOnly, (req, res) => {
+  const name = typeof req.body?.name === 'string' && req.body.name.trim() ? req.body.name.trim().slice(0, 60) : 'Grok'
+  res.json(db.createApiToken(req.user!.id, name)) // the raw token is only ever shown once
+})
+app.delete('/api/tokens/:id', auth, sessionOnly, (req, res) => {
+  if (!db.revokeApiToken(req.user!.id, String(req.params.id))) return bad(res, 'Not found', 404)
+  res.json({ ok: true })
+})
+
+/* ───────────── admin: people ───────────── */
+
+app.get('/api/admin/users', auth, adminOnly, (_req, res) => res.json({ users: db.listUsers().map(publicUser), invites: db.listInvites() }))
+
+app.post('/api/admin/invites', auth, adminOnly, (req, res) => {
+  const role: Role = req.body?.role === 'admin' ? 'admin' : 'member'
+  const email = emailOk(req.body?.email) ? req.body.email.trim() : undefined
+  const { code } = db.createInvite({ kind: 'invite', role, email, createdBy: req.user!.id, ttlMs: 7 * 24 * 3600_000 })
+  res.json({ url: `${baseUrl(req)}/#/invite/${code}`, expiresInDays: 7 })
+})
+app.delete('/api/admin/invites/:id', auth, adminOnly, (req, res) => {
+  db.revokeInvite(String(req.params.id))
+  res.json({ ok: true })
+})
+
+app.post('/api/admin/users/:id/reset-link', auth, adminOnly, (req, res) => {
+  const u = db.userById(String(req.params.id))
+  if (!u) return bad(res, 'No such user', 404)
+  const { code } = db.createInvite({ kind: 'reset', userId: u.id, createdBy: req.user!.id, ttlMs: 24 * 3600_000 })
+  res.json({ url: `${baseUrl(req)}/#/reset/${code}`, expiresInHours: 24 })
+})
+
+app.patch('/api/admin/users/:id', auth, adminOnly, (req, res) => {
+  const u = db.userById(String(req.params.id))
+  if (!u) return bad(res, 'No such user', 404)
+  const role = req.body?.role
+  if (role !== 'admin' && role !== 'member') return bad(res, 'role must be admin or member')
+  if (u.role === 'admin' && role === 'member' && db.listUsers().filter((x) => x.role === 'admin').length === 1) return bad(res, 'There must be at least one admin.')
+  db.updateUser(u.id, { role })
+  res.json({ user: publicUser(db.userById(u.id)!) })
+})
+
+app.delete('/api/admin/users/:id', auth, adminOnly, (req, res) => {
+  if (String(req.params.id) === req.user!.id) return bad(res, 'You can’t remove your own account here.')
+  if (!db.userById(String(req.params.id))) return bad(res, 'No such user', 404)
+  db.deleteUser(String(req.params.id))
+  res.json({ ok: true })
+})
+
+/* ───────────── your data (sync) ───────────── */
+
 app.get('/api/state', auth, (req, res) => {
-  const since = Number(req.query.since)
-  if (!Number.isNaN(since) && req.query.since !== undefined && since === db.version) return void res.status(204).end()
-  res.json({ version: db.version, data: db.data })
+  const { data, version } = db.load(req.user!.id)
+  if (req.query.since !== undefined && Number(req.query.since) === version) return void res.status(204).end()
+  res.json({ version, data, user: publicUser(req.user!) })
 })
 
 app.post('/api/ops', auth, (req, res) => {
   const list = req.body?.ops
-  if (!Array.isArray(list) || list.some((o) => !o || typeof o.type !== 'string' || !(o.type in OPS))) {
-    return void res.status(400).json({ error: 'ops must be an array of { type, args }' })
+  if (!Array.isArray(list) || list.length > 500 || list.some((o) => !o || typeof o.type !== 'string' || !Object.hasOwn(OPS, o.type))) {
+    return bad(res, 'ops must be an array of { type, args }')
   }
   try {
-    res.json(db.apply(list as Op[]))
+    for (const o of list as Op[]) if (o.type === 'importAll') o.args = { data: normalize(o.args?.data) }
+    res.json(db.apply(req.user!.id, list as Op[]))
   } catch (e) {
-    res.status(400).json({ error: (e as Error).message })
+    bad(res, (e as Error).message)
   }
 })
 
 /* ───────────── integrations ───────────── */
 
-app.get('/api/integrations', auth, async (_req, res) => {
+app.get('/api/integrations', auth, async (req, res) => {
   try {
-    res.json({ composio: await cal.status() })
+    res.json({ composio: await hub.forUser(req.user!.id).status() })
   } catch (e) {
-    res.json({ composio: { configured: cal.configured, calendarConnected: false, error: (e as Error).message } })
+    res.json({ composio: { configured: hub.configured, calendarConnected: false, error: (e as Error).message } })
   }
 })
 
-app.post('/api/integrations/calendar/connect', auth, async (_req, res) => {
+app.post('/api/integrations/calendar/connect', auth, sessionOnly, async (req, res) => {
   try {
-    res.json({ url: await cal.connectCalendar() })
+    res.json({ url: await hub.forUser(req.user!.id).connectCalendar() })
   } catch (e) {
-    res.status(400).json({ error: (e as Error).message })
+    bad(res, (e as Error).message)
   }
 })
 
-app.get('/api/integrations/composio-mcp', auth, async (_req, res) => {
+app.get('/api/integrations/composio-mcp', auth, sessionOnly, async (req, res) => {
   try {
-    res.json(await cal.mcpEndpoint())
+    res.json(await hub.forUser(req.user!.id).mcpEndpoint())
   } catch (e) {
-    res.status(400).json({ error: (e as Error).message })
+    bad(res, (e as Error).message)
   }
 })
 
 app.get('/api/calendar', auth, async (req, res) => {
-  if (!cal.configured) return void res.json({ available: false, events: [] })
+  if (!hub.configured) return void res.json({ available: false, events: [] })
   try {
-    const day = typeof req.query.date === 'string' ? req.query.date : db.today()
-    const [a, b] = dayRange(day, db.data.settings.timezone || 'UTC', Math.min(14, Number(req.query.days) || 1))
-    res.json({ available: true, events: await cal.events(a, b) })
+    const uid = req.user!.id
+    const day = typeof req.query.date === 'string' ? req.query.date : db.today(uid)
+    const [a, b] = dayRange(day, db.load(uid).data.settings.timezone || 'UTC', Math.min(14, Number(req.query.days) || 1))
+    res.json({ available: true, events: await hub.forUser(uid).events(a, b) })
   } catch (e) {
     res.json({ available: false, events: [], error: (e as Error).message })
   }
@@ -112,20 +280,22 @@ app.get('/api/calendar', auth, async (req, res) => {
 app.post('/api/calendar/block', auth, async (req, res) => {
   const { title, start, minutes } = req.body ?? {}
   const at = new Date(start)
-  if (typeof title !== 'string' || isNaN(at.getTime()) || !(minutes > 0)) return void res.status(400).json({ error: 'title, start (ISO) and minutes are required' })
+  if (typeof title !== 'string' || isNaN(at.getTime()) || !(minutes > 0)) return bad(res, 'title, start (ISO) and minutes are required')
   try {
-    await cal.createEvent({ title: `🎯 ${title}`, start: at, minutes: Math.min(480, Math.round(minutes)), description: 'Time block from ADHDial', timezone: db.data.settings.timezone || 'UTC' })
+    const tz = db.load(req.user!.id).data.settings.timezone || 'UTC'
+    await hub.forUser(req.user!.id).createEvent({ title: `🎯 ${title}`, start: at, minutes: Math.min(480, Math.round(minutes)), description: 'Time block from ADHDial', timezone: tz })
     res.json({ ok: true })
   } catch (e) {
-    res.status(400).json({ error: (e as Error).message })
+    bad(res, (e as Error).message)
   }
 })
 
-/* ───────────── MCP (for Grok & any MCP client) ───────────── */
+/* ───────────── MCP (Grok & any MCP client) — per-user API token ───────────── */
 
-// Stateless Streamable HTTP: a fresh server + transport per request. Simple and horizontally safe.
-app.post('/mcp', auth, async (req, res) => {
-  const server = createMcpServer(db, cal)
+const mcpAuth = authenticate(db, { allowQueryKey: true })
+app.post('/mcp', mcpAuth, async (req, res) => {
+  if (req.via !== 'token') return bad(res, 'Use a personal API token (Settings → Connections) to connect an assistant.', 401)
+  const server = createMcpServer(db, req.user!.id, hub)
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
   res.on('close', () => {
     void transport.close()
@@ -151,16 +321,38 @@ if (existsSync(dist)) {
   app.use(express.static(dist, { index: false, maxAge: '1h' }))
   app.get(/^\/(?!api\/|mcp).*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')))
 }
+app.use('/api', (_req, res) => bad(res, 'Not found', 404))
+
+/** Data from the earlier single-user JSON version becomes the first admin's data. */
+function legacyData() {
+  const file = path.join(DATA_DIR, 'adhdial.json')
+  if (!existsSync(file)) return undefined
+  try {
+    const d = normalize(JSON.parse(readFileSync(file, 'utf8')).data)
+    renameSync(file, `${file}.imported`)
+    console.log('✓ Imported data from the previous single-user version')
+    return d
+  } catch {
+    return undefined
+  }
+}
+
+setInterval(() => db.pruneSessions(), 3600_000).unref()
 
 const httpServer = app.listen(PORT, HOST, () => {
-  console.log(`ADHDial on http://${HOST}:${PORT}  ·  MCP at /mcp  ·  data in ${DATA_DIR}`)
-  if (!TOKEN) console.warn('⚠️  No ADHDIAL_TOKEN set — fine on localhost only.')
-  if (!cal.configured) console.log('ℹ️  COMPOSIO_API_KEY not set — calendar features disabled.')
+  console.log(`ADHDial ${VERSION} on http://${HOST}:${PORT}  ·  MCP at /mcp  ·  database in ${DATA_DIR}`)
+  if (db.userCount() === 0) {
+    console.log('\n  ┌──────────────────────────────────────────────┐')
+    console.log(`  │  First-run setup code:  ${setupCode.padEnd(21)}│`)
+    console.log('  │  Open the app and create the admin account.  │')
+    console.log('  └──────────────────────────────────────────────┘\n')
+  }
+  if (!hub.configured) console.log('ℹ️  COMPOSIO_API_KEY not set — calendar features disabled.')
 })
 
-const shutdown = async () => {
+const shutdown = () => {
   httpServer.close()
-  await db.flush()
+  db.sql.close()
   process.exit(0)
 }
 process.on('SIGINT', shutdown)

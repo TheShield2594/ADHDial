@@ -2,7 +2,7 @@
 
 **Dial in.** ADHDial is a calm task, project and second-brain app built for ADHD minds. It helps you catch every thought, choose the one thing that matters, and actually start it.
 
-It's private and self-hosted, with no ads or tracking. A small server keeps your data in one JSON file, syncs it across your phone and computer, and exposes an **MCP endpoint** so an AI assistant such as Grok can see your day and help run it. **Composio** adds Google Calendar and other apps. The app installs on a phone or desktop (PWA). If no server is running, it still works entirely in the browser.
+It's a self-hosted, multi-user app with no ads or tracking. Each person signs in to their own account, and their data is stored in a database on your server. It syncs across phone and computer, and an **MCP endpoint** lets an AI assistant such as Grok see your day and help run it. **Composio** adds Google Calendar and other apps. The app installs on a phone or desktop (PWA). If no server is running, it still works entirely in the browser.
 
 ## What's inside
 
@@ -24,8 +24,9 @@ The reasoning and evidence behind each feature (including where the evidence is 
 **Option 1: Docker (recommended for everyday use).** You need Node 22.22+ or Docker.
 
 ```bash
-cp .env.example .env        # then set ADHDIAL_TOKEN (openssl rand -base64 32)
+cp .env.example .env        # set PUBLIC_URL; optionally COMPOSIO_API_KEY
 docker compose up -d        # → http://localhost:8787
+docker compose logs         # shows the first-run setup code
 ```
 
 **Option 2: plain Node**
@@ -33,28 +34,38 @@ docker compose up -d        # → http://localhost:8787
 ```bash
 npm install
 npm run build
-ADHDIAL_TOKEN=your-secret npm start      # → http://localhost:8787
+npm start                   # → http://localhost:8787, prints the setup code
 ```
+
+**First run:** open the app and create the admin account using the **setup code** printed in the server log. Requiring the code means a stranger who finds the URL first can't claim the server. Then go to **Settings → People → Invite someone** and send her the link.
 
 **Development** uses two terminals: `npm run dev:server` (API + MCP on :8787, localhost only) and `npm run dev` (app on :5173, which proxies to the server).
 
-To reach it from a phone and from Grok, the server needs a public HTTPS address. Put it behind something like Cloudflare Tunnel, Tailscale Funnel, Caddy, or a small VPS or Fly.io/Railway app. On the phone, open that address and choose **Add to Home Screen**. The server won't start on a public interface without `ADHDIAL_TOKEN`.
+To reach it from a phone and from Grok, the server needs a public HTTPS address. Put it behind something like Cloudflare Tunnel, Tailscale Funnel, Caddy, or a small VPS or Fly.io/Railway app. On the phone, open that address and choose **Add to Home Screen**.
 
-Data is stored in `data/adhdial.json`. Back that file up, or use **Settings → Export backup**.
+## Accounts & data
+
+- **Storage:** a SQLite database at `data/adhdial.db`, using the SQLite built into Node, so there's nothing extra to install. Tasks, projects, notes, check-ins, focus sessions and wind-down notes each have their own table, and every row is scoped to its owner.
+- **Backups:** copy `data/` (for example `sqlite3 data/adhdial.db ".backup backup.db"`), or use **Settings → Export backup** per person.
+- **Sign-in:** email and password. Passwords are hashed with scrypt. Sessions are HttpOnly, SameSite cookies that last 30 days and are extended while in use. Login attempts are rate-limited, and cross-site writes are blocked.
+- **Who can join:** invite-only by default (**Settings → People**). Set `ALLOW_SIGNUP=true` for open sign-up.
+- **Forgot password:** an admin creates a one-time reset link that's valid for 24 hours. There's no email server to configure.
+- **Privacy between accounts:** admins manage accounts but can't see anyone else's tasks or notes.
+- **Upgrading from the first version:** the old `data/adhdial.json` is imported into the admin account automatically.
 
 ## Connect Grok (MCP)
 
 ADHDial serves a remote MCP server (Streamable HTTP, stateless) at **`https://<your-host>/mcp`**. In Grok (or any MCP client, such as Claude, ChatGPT or Cursor), add a remote MCP server with:
 
 - **URL:** `https://<your-host>/mcp`
-- **Auth header:** `Authorization: Bearer <ADHDIAL_TOKEN>`
+- **Auth header:** `Authorization: Bearer <your personal key>`
 
-For clients that only accept a URL, `https://<your-host>/mcp?key=<ADHDIAL_TOKEN>` also works. It's less private, because URLs end up in logs. **Settings → Connections** shows both, ready to copy.
+Each person creates their own key under **Settings → Connections → Create key**. A key only sees that person's data, and keys can be revoked at any time. For clients that only accept a URL, `https://<your-host>/mcp?key=<key>` also works, but it's less private because URLs end up in logs.
 
 For the xAI API (Remote MCP tools), use:
 
 ```json
-{ "type": "mcp", "server_url": "https://<your-host>/mcp", "server_label": "adhdial", "authorization": "<ADHDIAL_TOKEN>" }
+{ "type": "mcp", "server_url": "https://<your-host>/mcp", "server_label": "adhdial", "authorization": "<your personal key>" }
 ```
 
 **Tools:**
@@ -71,7 +82,7 @@ There are also two prompts: `plan_my_day` and `wind_down`. The server sends inst
 ## Connect Google Calendar (Composio)
 
 1. Get an API key at [dashboard.composio.dev](https://dashboard.composio.dev) and set `COMPOSIO_API_KEY` in `.env`, then restart.
-2. In ADHDial, go to **Settings → Connections → Connect Google Calendar** and sign in with Google once. Composio holds the OAuth tokens, not ADHDial.
+2. Each person goes to **Settings → Connections → Connect Google Calendar** and signs in with Google once. Every account connects its own calendar, and Composio holds the Google tokens, not ADHDial.
 3. Today then shows **"Next: Standup at 10:00 · in 25 min"** and a calendar card, task drawers get **Block time**, and Grok gets `calendar_events` and `schedule_time_block`.
 
 **Settings → Connections → Composio MCP for Grok** also gives you Composio's hosted MCP URL. Add it to Grok as a second server and Grok can use Gmail, Slack, Notion and Composio's other 1000+ apps alongside ADHDial.
@@ -82,7 +93,7 @@ Every change, from the app or from Grok, is a small named operation such as `com
 
 ## Stack
 
-React 19, TypeScript, Vite, Zustand, lucide icons and vite-plugin-pwa on the front end. Node 22 + Express 5, the official MCP TypeScript SDK and `@composio/core` on the server. Storage is a single JSON file, with no database to run.
+React 19, TypeScript, Vite, Zustand, lucide icons and vite-plugin-pwa on the front end. Node 22 + Express 5, SQLite (`node:sqlite`), the official MCP TypeScript SDK and `@composio/core` on the server.
 
 ## Brand
 

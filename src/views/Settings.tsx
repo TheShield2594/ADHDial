@@ -2,12 +2,14 @@ import { useRef } from 'react'
 import { Download, Upload } from 'lucide-react'
 import { exportState, useStore } from '../store'
 import { Connections } from './Connections'
+import { AccountSection, PeopleSection } from './Account'
 
 export function Settings() {
   const settings = useStore((s) => s.settings)
   const update = useStore((s) => s.updateSettings)
   const importAll = useStore((s) => s.importAll)
   const file = useRef<HTMLInputElement>(null)
+  const account = useStore((s) => s.account)
 
   const download = () => {
     const blob = new Blob([JSON.stringify(exportState(), null, 2)], { type: 'application/json' })
@@ -80,12 +82,14 @@ export function Settings() {
         </div>
       </section>
 
+      {account && <AccountSection />}
+      {account?.role === 'admin' && <PeopleSection />}
       <Connections />
 
       <section className="card settings">
         <h3>Your data</h3>
         <p className="muted small">
-          No ads, no tracking. Your data lives on your own ADHDial server (or only in this browser if there isn’t one). Export a backup now and then.
+          No ads, no tracking. Your data is stored in your own ADHDial server’s database, private to your account (or only in this browser if there’s no server). Exports are handy for extra peace of mind.
         </p>
         <div className="row gap wrap">
           <button className="btn" onClick={download}>
@@ -115,7 +119,7 @@ export function Settings() {
         <button
           className="btn btn-danger-ghost"
           onClick={() => {
-            if (confirm('Erase everything and start fresh? This can’t be undone (export first!).')) {
+            if (confirm('Erase all your tasks, projects and notes and start fresh? Your account stays. This can’t be undone (export first!).')) {
               // Server mode: wipe the server copy too, by importing an empty, not-yet-onboarded dataset.
               importAll({ tasks: [], projects: [], notes: [], onboarded: false })
               localStorage.removeItem('adhdial-focus')
