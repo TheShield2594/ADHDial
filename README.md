@@ -35,7 +35,7 @@ Use `docker compose up -d --build` to build from source instead of pulling.
 
 **Image tags** (`ghcr.io/theshield2594/adhdial`, for `linux/amd64` and `linux/arm64`): `latest` and `1.1.0` / `1.1` / `1` follow releases, and `edge` follows `main`. The container runs as an unprivileged user, has a health check on `/api/health`, and keeps everything in `/data`.
 
-**Cutting a release:** push a tag such as `v1.2.0`. GitHub Actions builds and publishes the image, then creates a GitHub Release with the stack file attached.
+**Cutting a release:** push a tag such as `v1.2.0` (a draft release you made for that tag is fine). GitHub Actions builds and publishes the image, then creates or completes the GitHub Release, attaches the stack file and marks it latest.
 
 **Option 2: plain Node**
 
