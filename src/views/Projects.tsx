@@ -5,6 +5,7 @@ import { useStore, type Project, type Status, type Task } from '../store'
 import { go } from '../lib/nav'
 import { Empty, Ring } from '../components/bits'
 import { TaskRow } from '../components/TaskRow'
+import { PageHelp } from '../components/Tour'
 
 const EMOJIS = ['✨', '💼', '🏡', '🎨', '📚', '💪', '💰', '🌱', '🧠', '🎯', '✈️', '🐾']
 
@@ -195,7 +196,10 @@ export function Projects({ id }: { id?: string }) {
       <header className="page-head" data-tour="projects">
         <div>
           <p className="eyebrow">The bigger picture</p>
-          <h1>Projects</h1>
+          <div className="title-row">
+            <h1>Projects</h1>
+            <PageHelp view="projects" name="Projects" />
+          </div>
         </div>
         <button className="btn btn-primary" onClick={() => setCreating(true)}>
           <Plus size={16} /> New project

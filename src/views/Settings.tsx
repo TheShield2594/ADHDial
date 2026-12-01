@@ -5,6 +5,7 @@ import { useFocus } from '../lib/focus'
 import { startTour } from '../lib/tour'
 import { Connections } from './Connections'
 import { AccountSection, PeopleSection } from './Account'
+import { PageHelp } from '../components/Tour'
 
 const SCHEMES = [
   { id: 'ocean' as const, name: 'Ocean', hint: 'Soft blue, cool & calm', swatches: ['#F1F3F2', '#5B88B4', '#6E9F82', '#2D3A45'] },
@@ -33,7 +34,10 @@ export function Settings() {
       <header className="page-head">
         <div>
           <p className="eyebrow">Make it yours</p>
-          <h1>Settings</h1>
+          <div className="title-row">
+            <h1>Settings</h1>
+            <PageHelp view="settings" name="Settings" />
+          </div>
         </div>
       </header>
 

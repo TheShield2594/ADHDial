@@ -7,6 +7,7 @@ import { celebrate, chime, noiseOn, startNoise, stopNoise } from '../lib/sound'
 import { clockIn, dayKey, fmtMinutes } from '../lib/util'
 import { Checkbox } from '../components/TaskRow'
 import { Dialog } from '../components/Dialog'
+import { PageHelp } from '../components/Tour'
 
 const PRESETS = [5, 10, 15, 20, 25, 45]
 
@@ -133,7 +134,10 @@ export function Focus() {
       <header className="page-head">
         <div>
           <p className="eyebrow">One thing at a time</p>
-          <h1>Focus</h1>
+          <div className="title-row">
+            <h1>Focus</h1>
+            <PageHelp view="focus" name="Focus" />
+          </div>
         </div>
         <button
           className="icon-btn"

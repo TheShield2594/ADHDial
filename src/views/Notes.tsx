@@ -3,6 +3,7 @@ import { ArrowLeft, Eye, Hash, Link2, Pencil, Pin, Plus, Search, Trash2 } from '
 import { useStore, type Note } from '../store'
 import { go } from '../lib/nav'
 import { Empty } from '../components/bits'
+import { PageHelp } from '../components/Tour'
 
 const TAG_RE = /(^|\s)#([\p{L}\p{N}_-]+)/gu
 const LINK_RE = /\[\[([^\]]+)\]\]/g
@@ -210,7 +211,10 @@ export function Notes({ id }: { id?: string }) {
       <header className="page-head" data-tour="notes">
         <div>
           <p className="eyebrow">Your second brain</p>
-          <h1>Notes</h1>
+          <div className="title-row">
+            <h1>Notes</h1>
+            <PageHelp view="notes" name="Notes" />
+          </div>
         </div>
         <button className="btn btn-primary" onClick={() => go('notes', addNote())}>
           <Plus size={16} /> New note

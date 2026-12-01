@@ -2436,3 +2436,16 @@ h1 .emoji {
     padding-top: max(1rem, env(safe-area-inset-top));
   }
 }
+
+/* ─── per-page help: the quiet ? beside each page title ─── */
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.page-help {
+  color: var(--muted);
+}
+.page-help:hover {
+  color: var(--accent-ink);
+}

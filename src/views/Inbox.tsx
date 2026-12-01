@@ -7,6 +7,7 @@ import { useExternal, type ExternalItem } from '../lib/external'
 import { externalDraft } from '../../shared/model'
 import { Empty, EnergyPicker } from '../components/bits'
 import { TaskRow } from '../components/TaskRow'
+import { PageHelp } from '../components/Tour'
 
 const SHOW = 3
 /** "2026-12-05" → "Dec 5" (parsed as a plain date, so the day never shifts with the timezone). */
@@ -89,7 +90,10 @@ export function Inbox() {
       <header className="page-head">
         <div>
           <p className="eyebrow">Get it out of your head</p>
-          <h1>Brain Dump</h1>
+          <div className="title-row">
+            <h1>Brain Dump</h1>
+            <PageHelp view="inbox" name="Brain Dump" />
+          </div>
         </div>
       </header>
 

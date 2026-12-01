@@ -9,6 +9,7 @@ import { TaskRow } from '../components/TaskRow'
 import { useCalendar, type CalEvent } from '../lib/calendar'
 import { Dialog } from '../components/Dialog'
 import { useNow } from '../lib/now'
+import { PageHelp } from '../components/Tour'
 
 const hm = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 
@@ -216,7 +217,10 @@ export function Today() {
       <header className="page-head">
         <div>
           <p className="eyebrow">{greeting()}{settings.name ? `, ${settings.name}` : ''}</p>
-          <h1>Today</h1>
+          <div className="title-row">
+            <h1>Today</h1>
+            <PageHelp view="today" name="Today" />
+          </div>
         </div>
         <Clock />
       </header>
