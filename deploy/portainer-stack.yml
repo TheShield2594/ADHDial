@@ -1,0 +1,28 @@
+# ADHDial for Portainer: Stacks → Add stack → Web editor → paste this file.
+# Fill in the values under "Environment variables" in Portainer (or edit the defaults below).
+services:
+  adhdial:
+    image: ghcr.io/theshield2594/adhdial:${ADHDIAL_TAG:-latest}
+    container_name: adhdial
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${ADHDIAL_PORT:-8787}:8787"
+    environment:
+      # The address people use to reach ADHDial (used in invite / reset links).
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8787}
+      # Optional: fix the first-run setup code instead of reading it from the container log.
+      ADHDIAL_SETUP_CODE: ${ADHDIAL_SETUP_CODE:-}
+      # Let anyone with the URL create an account (default: invite-only).
+      ALLOW_SIGNUP: ${ALLOW_SIGNUP:-false}
+      # Optional: Composio key for Google Calendar and other apps.
+      COMPOSIO_API_KEY: ${COMPOSIO_API_KEY:-}
+      # Reverse proxy address(es) to trust for client IPs, e.g. 172.17.0.1
+      TRUST_PROXY: ${TRUST_PROXY:-loopback}
+      PORT: "8787"
+      DATA_DIR: /data
+    volumes:
+      - adhdial-data:/data
+
+volumes:
+  adhdial-data:

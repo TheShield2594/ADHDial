@@ -25,9 +25,17 @@ The reasoning and evidence behind each feature (including where the evidence is 
 
 ```bash
 cp .env.example .env        # set PUBLIC_URL; optionally COMPOSIO_API_KEY
-docker compose up -d        # → http://localhost:8787
+docker compose up -d        # pulls ghcr.io/theshield2594/adhdial → http://localhost:8787
 docker compose logs         # shows the first-run setup code
 ```
+
+Use `docker compose up -d --build` to build from source instead of pulling.
+
+**Portainer:** go to **Stacks → Add stack → Web editor** and paste [`deploy/portainer-stack.yml`](./deploy/portainer-stack.yml) (it's also attached to every [release](https://github.com/TheShield2594/ADHDial/releases)). Under **Environment variables**, set `PUBLIC_URL` and optionally `ADHDIAL_PORT`, `ADHDIAL_TAG`, `ALLOW_SIGNUP` or `COMPOSIO_API_KEY`, then **Deploy the stack**. The setup code is in the container's **Logs**. Data lives in the `adhdial-data` volume. To update, open the stack and choose **Update the stack** with **Re-pull image** turned on.
+
+**Image tags** (`ghcr.io/theshield2594/adhdial`, for `linux/amd64` and `linux/arm64`): `latest` and `1.1.0` / `1.1` / `1` follow releases, and `edge` follows `main`. The container runs as an unprivileged user, has a health check on `/api/health`, and keeps everything in `/data`.
+
+**Cutting a release:** push a tag such as `v1.2.0`. GitHub Actions builds and publishes the image, then creates a GitHub Release with the stack file attached.
 
 **Option 2: plain Node**
 
