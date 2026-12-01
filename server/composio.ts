@@ -37,6 +37,7 @@ export const APPS: AppInfo[] = [
   { slug: 'asana', name: 'Asana', pulls: [], blurb: 'For your assistant' },
   { slug: 'linear', name: 'Linear', pulls: [], blurb: 'For your assistant' },
   { slug: 'clickup', name: 'ClickUp', pulls: [], blurb: 'For your assistant' },
+  { slug: 'monday', name: 'monday.com', pulls: [], blurb: 'For your assistant' },
 ]
 const APP = new Map(APPS.map((a) => [a.slug, a]))
 export const isApp = (slug: string) => APP.has(slug)

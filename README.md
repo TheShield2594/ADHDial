@@ -105,7 +105,7 @@ What ADHDial reads, and nothing more:
 
 Mail and tasks appear in **Brain Dump → Waiting in your apps**, a few at a time. **Keep** drops one into your brain dump with a link back; **Not for me** stops it being offered. Nothing is imported on its own. Assistants get the same list through the `app_items` and `keep_app_item` MCP tools.
 
-Notion, Slack, Trello, Asana, Linear and ClickUp can be connected on the same screen for your assistant to use. **Composio MCP for Grok** gives you Composio's hosted MCP URL: add it to Grok as a second server and it can use those and Composio's other apps alongside ADHDial.
+Notion, Slack, Trello, Asana, Linear, ClickUp and monday.com can be connected on the same screen for your assistant to use. **Composio MCP for Grok** gives you Composio's hosted MCP URL: add it to Grok as a second server and it can use those and Composio's other apps alongside ADHDial.
 
 ## How sync works
 
