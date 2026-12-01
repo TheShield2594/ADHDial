@@ -1,16 +1,59 @@
 import { Composio } from '@composio/core'
+import type { ExternalItem } from '../shared/model.ts'
 
 /**
- * Composio bridge: lets ADHDial read and write Google Calendar (and gives you a hosted
- * Composio MCP URL for 1000+ other apps) without ADHDial ever holding OAuth tokens itself.
+ * Composio bridge: lets ADHDial read calendars, flagged mail and open tasks from the apps a
+ * person already uses (and gives them a hosted Composio MCP URL for 1000+ more) without
+ * ADHDial ever holding OAuth tokens itself.
  *
  * Tool argument names can differ between Composio toolkit versions, so we read each tool's
  * input schema at runtime and fill in whichever of the known names it actually accepts.
+ * Responses vary in nesting too, so every normalizer below finds its objects wherever they are.
  */
 
-const CAL = 'googlecalendar'
+export type AppKind = 'calendar' | 'mail' | 'tasks'
+
+export interface AppInfo {
+  slug: string
+  name: string
+  /** What ADHDial itself pulls in. Empty = only the assistant uses it (via the Composio MCP). */
+  pulls: AppKind[]
+  blurb: string
+}
+
+/**
+ * The apps offered in Settings → Connections. Deliberately short: a wall of logos is its own
+ * kind of overwhelm. Anything else in Composio's catalogue still works through the MCP URL.
+ */
+export const APPS: AppInfo[] = [
+  { slug: 'googlecalendar', name: 'Google Calendar', pulls: ['calendar'], blurb: 'Your day’s events, and time blocks for tasks' },
+  { slug: 'outlook', name: 'Outlook', pulls: ['calendar', 'mail', 'tasks'], blurb: 'Calendar, flagged mail and Microsoft To Do' },
+  { slug: 'gmail', name: 'Gmail', pulls: ['mail'], blurb: 'Starred mail that’s waiting on you' },
+  { slug: 'todoist', name: 'Todoist', pulls: ['tasks'], blurb: 'Open tasks, dated ones first' },
+  { slug: 'googletasks', name: 'Google Tasks', pulls: ['tasks'], blurb: 'Open tasks, dated ones first' },
+  { slug: 'notion', name: 'Notion', pulls: [], blurb: 'For your assistant' },
+  { slug: 'slack', name: 'Slack', pulls: [], blurb: 'For your assistant' },
+  { slug: 'trello', name: 'Trello', pulls: [], blurb: 'For your assistant' },
+  { slug: 'asana', name: 'Asana', pulls: [], blurb: 'For your assistant' },
+  { slug: 'linear', name: 'Linear', pulls: [], blurb: 'For your assistant' },
+  { slug: 'clickup', name: 'ClickUp', pulls: [], blurb: 'For your assistant' },
+]
+const APP = new Map(APPS.map((a) => [a.slug, a]))
+export const isApp = (slug: string) => APP.has(slug)
+
+const GCAL = 'googlecalendar'
 const LIST = 'GOOGLECALENDAR_EVENTS_LIST'
 const CREATE = 'GOOGLECALENDAR_CREATE_EVENT'
+const OUTLOOK_VIEW = 'OUTLOOK_GET_CALENDAR_VIEW'
+const OUTLOOK_MAIL = 'OUTLOOK_LIST_MESSAGES'
+const OUTLOOK_LISTS = 'OUTLOOK_LIST_TO_DO_LISTS'
+const OUTLOOK_TODOS = 'OUTLOOK_LIST_TODO_TASKS'
+const GMAIL_FETCH = 'GMAIL_FETCH_EMAILS'
+const TODOIST_TASKS = 'TODOIST_GET_ALL_TASKS'
+const GTASKS_ALL = 'GOOGLETASKS_LIST_ALL_TASKS'
+
+/** Few enough to read at a glance; the point is a nudge, not a second inbox. */
+const PER_SOURCE = 15
 
 export interface CalEvent {
   id: string
@@ -22,37 +65,57 @@ export interface CalEvent {
   link?: string
 }
 
+export interface AppStatus extends AppInfo {
+  connected: boolean
+}
+
 type Schema = { properties?: Record<string, unknown> }
+type Rec = Record<string, unknown>
+
+/** Composio has several key types; only a project key works here. Say so plainly. */
+export function keyProblem(apiKey: string | undefined): string | null {
+  const k = apiKey?.trim() ?? ''
+  if (!k || k.startsWith('ak_')) return null
+  if (k.startsWith('ck_')) return 'COMPOSIO_API_KEY is a consumer key (ck_…). ADHDial needs a project API key (ak_…) from the Composio developer platform: dashboard.composio.dev → Open Platform → your project → Settings → API Keys.'
+  if (k.startsWith('uak_')) return 'COMPOSIO_API_KEY is a user key (uak_…). ADHDial needs a project API key (ak_…) from dashboard.composio.dev → Open Platform → your project → Settings → API Keys.'
+  return null
+}
 
 /** One Composio client + caches shared by every account. */
 export class ComposioHub {
   readonly c: Composio | null
   readonly schemas = new Map<string, Set<string>>()
-  private bridges = new Map<string, CalendarBridge>()
+  readonly keyProblem: string | null
+  private bridges = new Map<string, AppBridge>()
 
   constructor(
     apiKey: string | undefined,
     private prefix = 'adhdial',
   ) {
-    this.c = apiKey ? new Composio({ apiKey, allowTracking: false }) : null
+    const key = apiKey?.trim()
+    this.keyProblem = keyProblem(key)
+    this.c = key ? new Composio({ apiKey: key, allowTracking: false }) : null
   }
 
   get configured() {
     return !!this.c
   }
 
-  /** Each ADHDial account is its own Composio user, so calendars never mix. */
-  forUser(userId: string): CalendarBridge {
+  /** Each ADHDial account is its own Composio user, so calendars and mail never mix. */
+  forUser(userId: string): AppBridge {
     let b = this.bridges.get(userId)
-    if (!b) this.bridges.set(userId, (b = new CalendarBridge(this, `${this.prefix}-${userId}`)))
+    if (!b) this.bridges.set(userId, (b = new AppBridge(this, `${this.prefix}-${userId}`)))
     return b
   }
 }
 
-export class CalendarBridge {
+export class AppBridge {
   private c: Composio | null
   private schemas: Map<string, Set<string>>
+  private keyProblem: string | null
   private cache = new Map<string, { at: number; events: CalEvent[] }>()
+  private itemCache: { at: number; value: { items: ExternalItem[]; errors: { app: string; message: string }[] } } | null = null
+  private accounts: { at: number; bySlug: Map<string, string[]> } | null = null
   private mcpSession: { url: string; headers: Record<string, string> } | null = null
 
   constructor(
@@ -61,6 +124,7 @@ export class CalendarBridge {
   ) {
     this.c = hub.c
     this.schemas = hub.schemas
+    this.keyProblem = hub.keyProblem
   }
 
   get configured() {
@@ -69,21 +133,51 @@ export class CalendarBridge {
 
   private need(): Composio {
     if (!this.c) throw new Error('Composio is not configured (set COMPOSIO_API_KEY on the server).')
+    if (this.keyProblem) throw new Error(this.keyProblem)
     return this.c
   }
 
-  async status(): Promise<{ configured: boolean; calendarConnected: boolean }> {
-    if (!this.c) return { configured: false, calendarConnected: false }
-    const res = await this.c.connectedAccounts.list({ userIds: [this.userId], toolkitSlugs: [CAL] })
-    const items = (res as { items?: { status?: string }[] }).items ?? []
-    return { configured: true, calendarConnected: items.some((i) => i.status === 'ACTIVE') }
+  /** Active connected-account ids per toolkit, cached briefly so every screen doesn't re-ask. */
+  private async connected(fresh = false): Promise<Map<string, string[]>> {
+    if (!fresh && this.accounts && Date.now() - this.accounts.at < 60_000) return this.accounts.bySlug
+    const res = await this.need().connectedAccounts.list({ userIds: [this.userId], statuses: ['ACTIVE'] })
+    const bySlug = new Map<string, string[]>()
+    for (const i of (res as { items?: { id?: string; status?: string; toolkit?: { slug?: string } }[] }).items ?? []) {
+      const slug = i.toolkit?.slug?.toLowerCase()
+      if (!slug || !i.id || (i.status && i.status !== 'ACTIVE')) continue
+      bySlug.set(slug, [...(bySlug.get(slug) ?? []), i.id])
+    }
+    this.accounts = { at: Date.now(), bySlug }
+    return bySlug
   }
 
-  /** Returns a URL the user opens once to grant Google Calendar access. */
-  async connectCalendar(): Promise<string> {
-    const req = await this.need().toolkits.authorize(this.userId, CAL)
+  async status(): Promise<{ configured: boolean; calendarConnected: boolean; apps: AppStatus[] }> {
+    if (!this.c) return { configured: false, calendarConnected: false, apps: [] }
+    const on = await this.connected(true)
+    return {
+      configured: true,
+      calendarConnected: on.has(GCAL) || on.has('outlook'),
+      apps: APPS.map((a) => ({ ...a, connected: on.has(a.slug) })),
+    }
+  }
+
+  /** Returns a URL the user opens once to grant access to that app. */
+  async connect(slug: string): Promise<string> {
+    if (!isApp(slug)) throw new Error('Unknown app.')
+    const req = await this.need().toolkits.authorize(this.userId, slug)
     if (!req.redirectUrl) throw new Error('Composio did not return a sign-in link.')
+    this.accounts = null
     return req.redirectUrl
+  }
+
+  /** Remove this person's connection to an app (their data in ADHDial stays). */
+  async disconnect(slug: string): Promise<void> {
+    if (!isApp(slug)) throw new Error('Unknown app.')
+    const ids = (await this.connected(true)).get(slug) ?? []
+    for (const id of ids) await this.need().connectedAccounts.delete(id)
+    this.accounts = null
+    this.itemCache = null
+    this.cache.clear()
   }
 
   /** Hosted Composio MCP endpoint for this user — paste it into Grok next to ADHDial's. */
@@ -123,11 +217,42 @@ export class CalendarBridge {
     return res.data
   }
 
-  /** Events overlapping [timeMin, timeMax). `timeZone` is the user's, used for all-day dates. */
+  /** Read a tool's schema, fit the arguments to it, run it. */
+  private async call(slug: string, wanted: [string[], unknown][]) {
+    return this.run(slug, this.fit(await this.params(slug), wanted))
+  }
+
+  /**
+   * Events overlapping [timeMin, timeMax) from every connected calendar, merged.
+   * `timeZone` is the user's, used for all-day dates.
+   */
   async events(timeMin: Date, timeMax: Date, timeZone: string): Promise<CalEvent[]> {
     const key = `${timeMin.toISOString()}|${timeMax.toISOString()}|${timeZone}`
     const hit = this.cache.get(key)
     if (hit && Date.now() - hit.at < 120_000) return hit.events
+    const on = await this.connected()
+    const sources: Promise<CalEvent[]>[] = []
+    if (on.has(GCAL)) sources.push(this.googleEvents(timeMin, timeMax))
+    if (on.has('outlook')) sources.push(this.outlookEvents(timeMin, timeMax))
+    if (!sources.length) throw new Error('No calendar connected yet.')
+    const settled = await Promise.allSettled(sources)
+    const ok = settled.filter((s): s is PromiseFulfilledResult<CalEvent[]> => s.status === 'fulfilled')
+    // One calendar being down shouldn't blank the other; only fail when nothing came back.
+    if (!ok.length) throw (settled[0] as PromiseRejectedResult).reason
+    // All-day events are plain dates: compare them as dates in the user's zone, not as instants.
+    const startDay = dayKeyIn(timeMin, timeZone)
+    const endDay = dayKeyIn(timeMax, timeZone) // exclusive
+    const events = ok
+      .flatMap((s) => s.value)
+      .filter((e) =>
+        e.allDay ? e.start.slice(0, 10) < endDay && e.end.slice(0, 10) > startDay : Date.parse(e.end) > timeMin.getTime() && Date.parse(e.start) < timeMax.getTime(),
+      )
+      .sort((a, b) => Number(b.allDay) - Number(a.allDay) || Date.parse(a.start) - Date.parse(b.start))
+    if (ok.length === settled.length) this.cache.set(key, { at: Date.now(), events })
+    return events
+  }
+
+  private async googleEvents(timeMin: Date, timeMax: Date): Promise<CalEvent[]> {
     const p = await this.params(LIST)
     const base = this.fit(p, [
       [['calendarId', 'calendar_id'], 'primary'],
@@ -146,19 +271,23 @@ export class CalendarBridge {
       token = findString(data, 'nextPageToken')
       if (!token || !(p.has('pageToken') || p.has('page_token'))) break
     }
-    // All-day events are plain dates: compare them as dates in the user's zone, not as instants.
-    const startDay = dayKeyIn(timeMin, timeZone)
-    const endDay = dayKeyIn(timeMax, timeZone) // exclusive
-    const events = normalizeEvents(pages)
-      .filter((e) =>
-        e.allDay ? e.start.slice(0, 10) < endDay && e.end.slice(0, 10) > startDay : Date.parse(e.end) > timeMin.getTime() && Date.parse(e.start) < timeMax.getTime(),
-      )
-      .sort((a, b) => Number(b.allDay) - Number(a.allDay) || Date.parse(a.start) - Date.parse(b.start))
-    this.cache.set(key, { at: Date.now(), events })
-    return events
+    return normalizeEvents(pages)
   }
 
+  private async outlookEvents(timeMin: Date, timeMax: Date): Promise<CalEvent[]> {
+    // Ask for UTC so the zone-less timestamps Graph returns are unambiguous.
+    const data = await this.call(OUTLOOK_VIEW, [
+      [['start_datetime', 'startDateTime'], timeMin.toISOString()],
+      [['end_datetime', 'endDateTime'], timeMax.toISOString()],
+      [['timezone', 'time_zone'], 'UTC'],
+      [['top'], 100],
+    ])
+    return normalizeOutlookEvents(data)
+  }
+
+  /** Time blocks go to Google Calendar when it's connected, since that's the tool we know how to write. */
   async createEvent(e: { title: string; start: Date; minutes: number; description?: string; timezone: string }) {
+    if (!(await this.connected()).has(GCAL)) throw new Error('Blocking time needs Google Calendar connected (Settings → Connections).')
     const p = await this.params(CREATE)
     const end = new Date(e.start.getTime() + e.minutes * 60_000)
     // Composio's Google Calendar create tool documents start_datetime as a *naive* local time
@@ -181,7 +310,82 @@ export class CalendarBridge {
     this.cache.clear()
     return data
   }
+
+  /**
+   * Things waiting in connected apps: mail the person starred/flagged themselves, and open
+   * tasks. Only explicit signals — never the whole unread pile. Each source fails on its own.
+   */
+  async items(): Promise<{ items: ExternalItem[]; errors: { app: string; message: string }[] }> {
+    if (this.itemCache && Date.now() - this.itemCache.at < 120_000) return this.itemCache.value
+    const on = await this.connected()
+    const jobs: [string, () => Promise<ExternalItem[]>][] = []
+    if (on.has('gmail')) jobs.push(['gmail', () => this.gmailStarred()])
+    if (on.has('outlook')) jobs.push(['outlook', () => this.outlookFlagged()], ['outlook', () => this.outlookTodos()])
+    if (on.has('todoist')) jobs.push(['todoist', () => this.todoistTasks()])
+    if (on.has('googletasks')) jobs.push(['googletasks', () => this.googleTasks()])
+    const settled = await Promise.allSettled(jobs.map(([, f]) => f()))
+    const items: ExternalItem[] = []
+    const errors: { app: string; message: string }[] = []
+    settled.forEach((s, i) => {
+      if (s.status === 'fulfilled') items.push(...s.value.slice(0, PER_SOURCE))
+      else errors.push({ app: jobs[i][0], message: (s.reason as Error)?.message ?? 'failed' })
+    })
+    const value = { items, errors }
+    if (!errors.length) this.itemCache = { at: Date.now(), value }
+    return value
+  }
+
+  private async gmailStarred() {
+    const data = await this.call(GMAIL_FETCH, [
+      [['query', 'q'], 'is:starred'],
+      [['max_results', 'maxResults'], PER_SOURCE],
+      [['include_payload'], false],
+      [['verbose'], false],
+    ])
+    return normalizeGmail(data)
+  }
+
+  private async outlookFlagged() {
+    const data = await this.call(OUTLOOK_MAIL, [
+      [['folder'], 'allfolders'],
+      [['filter'], "flag/flagStatus eq 'flagged'"],
+      [['top'], PER_SOURCE],
+      [['select'], ['id', 'subject', 'from', 'receivedDateTime', 'webLink', 'flag']],
+    ])
+    // The server-side filter can be dropped by Graph in some folder modes, so check again here.
+    return normalizeOutlookMail(data).filter((m) => m.flagged !== false)
+  }
+
+  private async outlookTodos() {
+    const lists = findObjects(await this.call(OUTLOOK_LISTS, [[['top'], 20]]), (o) => typeof o.id === 'string' && typeof o.displayName === 'string').slice(0, 6)
+    const out: ExternalItem[] = []
+    for (const l of lists) {
+      const data = await this.call(OUTLOOK_TODOS, [
+        [['todo_task_list_id', 'task_list_id', 'list_id'], l.id],
+        [['filter'], "status ne 'completed'"],
+        [['top'], PER_SOURCE],
+      ])
+      out.push(...normalizeMsTodo(data, String(l.displayName)))
+    }
+    return byDue(out)
+  }
+
+  private async todoistTasks() {
+    return byDue(normalizeTodoist(await this.call(TODOIST_TASKS, [[['limit'], 100]])))
+  }
+
+  private async googleTasks() {
+    const data = await this.call(GTASKS_ALL, [
+      [['showCompleted', 'show_completed'], false],
+      [['showHidden', 'show_hidden'], false],
+      [['max_tasks_total', 'maxResults'], 100],
+    ])
+    return byDue(normalizeGoogleTasks(data))
+  }
 }
+
+/** Dated tasks first (soonest on top), undated after — so a short list shows what matters. */
+const byDue = (items: ExternalItem[]) => [...items].sort((a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999'))
 
 const dayKeyIn = (d: Date, timeZone: string) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
 
@@ -238,4 +442,119 @@ export function normalizeEvents(data: unknown): CalEvent[] {
   }
   visit(data, 0)
   return out
+}
+
+/** Every object matching `test`, wherever it sits in a nested response (matches aren't searched further). */
+export function findObjects(data: unknown, test: (o: Rec) => boolean): Rec[] {
+  const out: Rec[] = []
+  const visit = (v: unknown, depth: number) => {
+    if (depth > 7 || !v || typeof v !== 'object') return
+    if (Array.isArray(v)) return v.forEach((x) => visit(x, depth + 1))
+    const o = v as Rec
+    if (test(o)) return void out.push(o)
+    Object.values(o).forEach((x) => visit(x, depth + 1))
+  }
+  visit(data, 0)
+  return out
+}
+
+const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+const rec = (v: unknown): Rec => (v && typeof v === 'object' ? (v as Rec) : {})
+const dateOnly = (v: unknown) => (/^\d{4}-\d{2}-\d{2}/.test(text(v)) ? text(v).slice(0, 10) : null)
+const item = (app: string, kind: ExternalItem['kind'], id: string, title: string, extra: Partial<ExternalItem> = {}): ExternalItem => ({
+  key: `${app}:${id}`,
+  app,
+  appName: APP.get(app)?.name ?? app,
+  kind,
+  id,
+  title: title || '(no subject)',
+  ...extra,
+})
+const dedupe = (items: ExternalItem[]) => [...new Map(items.map((i) => [i.key, i])).values()]
+
+/** Microsoft Graph events: zone-less timestamps (we ask for UTC), `subject` for the title. */
+export function normalizeOutlookEvents(data: unknown): CalEvent[] {
+  const seen = new Set<string>()
+  const out: CalEvent[] = []
+  for (const o of findObjects(data, (o) => !!text(rec(o.start).dateTime) && !!text(rec(o.end).dateTime))) {
+    if (o.isCancelled === true) continue
+    const utc = (v: unknown) => {
+      const s = text(v)
+      return /[zZ]|[+-]\d{2}:?\d{2}$/.test(s) ? new Date(s) : new Date(`${s.replace(/(\.\d{3})\d+$/, '$1')}Z`)
+    }
+    const start = utc(rec(o.start).dateTime)
+    const end = utc(rec(o.end).dateTime)
+    if (isNaN(start.getTime()) || isNaN(end.getTime())) continue
+    const id = `outlook-${text(o.id) || `${text(o.subject)}-${start.toISOString()}`}`
+    if (seen.has(id)) continue
+    seen.add(id)
+    const allDay = o.isAllDay === true
+    out.push({
+      id,
+      title: text(o.subject) || '(no title)',
+      // All-day events are midnight-to-midnight in UTC; keep them as plain dates like Google's.
+      start: allDay ? `${start.toISOString().slice(0, 10)}T00:00:00` : start.toISOString(),
+      end: allDay ? `${end.toISOString().slice(0, 10)}T00:00:00` : end.toISOString(),
+      allDay,
+      location: text(rec(o.location).displayName) || undefined,
+      link: text(o.webLink) || undefined,
+    })
+  }
+  return out
+}
+
+export function normalizeGmail(data: unknown): ExternalItem[] {
+  return dedupe(
+    findObjects(data, (o) => typeof o.messageId === 'string' && ('subject' in o || 'sender' in o || 'threadId' in o)).map((o) => {
+      const thread = text(o.threadId) || text(o.messageId)
+      // "Ada Lovelace <ada@example.com>" → "Ada Lovelace"
+      const sender = text(o.sender).replace(/\s*<[^>]*>\s*$/, '').replace(/^"|"$/g, '')
+      return item('gmail', 'mail', thread, text(o.subject), { detail: sender || undefined, link: `https://mail.google.com/mail/#all/${thread}` })
+    }),
+  )
+}
+
+export function normalizeOutlookMail(data: unknown): (ExternalItem & { flagged?: boolean })[] {
+  return findObjects(data, (o) => typeof o.id === 'string' && 'subject' in o && ('receivedDateTime' in o || 'from' in o || 'webLink' in o)).map((o) => {
+    const from = rec(rec(o.from).emailAddress)
+    const flag = text(rec(o.flag).flagStatus)
+    return {
+      ...item('outlook', 'mail', text(o.id), text(o.subject), { detail: text(from.name) || text(from.address) || undefined, link: text(o.webLink) || undefined }),
+      ...(flag ? { flagged: flag === 'flagged' } : {}),
+    }
+  })
+}
+
+export function normalizeMsTodo(data: unknown, list: string): ExternalItem[] {
+  return findObjects(data, (o) => typeof o.id === 'string' && typeof o.title === 'string' && typeof o.status === 'string')
+    .filter((o) => o.status !== 'completed')
+    .map((o) =>
+      // Its own key space: To Do task ids and Outlook message ids are different things.
+      item('outlook', 'task', `todo-${text(o.id)}`, text(o.title), { appName: 'Microsoft To Do', detail: list, due: dateOnly(rec(o.dueDateTime).dateTime), link: 'https://to-do.office.com/tasks/' }),
+    )
+}
+
+export function normalizeTodoist(data: unknown): ExternalItem[] {
+  return dedupe(
+    findObjects(data, (o) => (typeof o.id === 'string' || typeof o.id === 'number') && typeof o.content === 'string' && ('project_id' in o || 'checked' in o || 'is_completed' in o || 'priority' in o))
+      .filter((o) => !o.checked && !o.is_completed)
+      .map((o) => {
+        const id = String(o.id)
+        return item('todoist', 'task', id, text(o.content), { due: dateOnly(rec(o.due).date), link: text(o.url) || `https://app.todoist.com/app/task/${id}` })
+      }),
+  )
+}
+
+export function normalizeGoogleTasks(data: unknown): ExternalItem[] {
+  return dedupe(
+    findObjects(data, (o) => typeof o.id === 'string' && typeof o.title === 'string' && (o.status === 'needsAction' || o.status === 'completed'))
+      .filter((o) => o.status === 'needsAction' && text(o.title))
+      .map((o) =>
+        item('googletasks', 'task', text(o.id), text(o.title), {
+          detail: text(o.task_list_title) || text(o.taskListTitle) || text(o.list_title) || undefined,
+          due: dateOnly(o.due),
+          link: text(o.webViewLink) || 'https://tasks.google.com/',
+        }),
+      ),
+  )
 }

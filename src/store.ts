@@ -41,6 +41,8 @@ interface Actions {
   planForToday: (id: string, big?: boolean) => void
   unplan: (id: string) => void
   rollOver: (id: string) => void
+  /** "Not for me": stop offering this item from a connected app */
+  hideExternal: (key: string) => void
 
   addProject: (p: Partial<Project> & { name: string }) => string
   updateProject: (id: string, patch: Partial<Project>) => void
@@ -84,6 +86,7 @@ const pickData = (s: Data): Data => ({
   shutdowns: s.shutdowns,
   settings: s.settings,
   onboarded: s.onboarded,
+  hiddenExternal: s.hiddenExternal,
 })
 
 export const useStore = create<State>()(
@@ -118,6 +121,7 @@ export const useStore = create<State>()(
         planForToday: (id, big = false) => dispatch({ type: 'planForToday', args: { id, today: today(), big } }),
         unplan: (id) => dispatch({ type: 'unplan', args: { id } }),
         rollOver: (id) => dispatch({ type: 'rollOver', args: { id, today: today() } }),
+        hideExternal: (key) => dispatch({ type: 'hideExternal', args: { key } }),
 
         addProject: (project) => {
           const id = uid()
@@ -152,7 +156,7 @@ export const useStore = create<State>()(
     },
     {
       name: 'adhdial-v1',
-      version: 3,
+      version: 4,
       partialize: (s) => ({ ...pickData(s), pending: s.pending, version: s.version, account: s.account }),
       migrate: (persisted) => {
         // v1 had no timezone / pending / version — normalize fills the gaps

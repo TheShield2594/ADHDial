@@ -2,7 +2,7 @@
 
 **Dial in.** ADHDial is a calm task, project and second-brain app built for ADHD minds. It helps you catch every thought, choose the one thing that matters, and actually start it.
 
-It's a self-hosted, multi-user app with no ads or tracking. Each person signs in to their own account, and their data is stored in a database on your server. It syncs across phone and computer, and an **MCP endpoint** lets an AI assistant such as Grok see your day and help run it. **Composio** adds Google Calendar and other apps. The app installs on a phone or desktop (PWA). If no server is running, it still works entirely in the browser.
+It's a self-hosted, multi-user app with no ads or tracking. Each person signs in to their own account, and their data is stored in a database on your server. It syncs across phone and computer, and an **MCP endpoint** lets an AI assistant such as Grok see your day and help run it. **Composio** connects calendars, mail and task apps (Google, Outlook, Todoist and more). The app installs on a phone or desktop (PWA). If no server is running, it still works entirely in the browser.
 
 ## What's inside
 
@@ -89,13 +89,23 @@ For the xAI API (Remote MCP tools), use:
 
 There are also two prompts: `plan_my_day` and `wind_down`. The server sends instructions telling the assistant to be brief and shame-free, capture before organizing, keep today to 3 Big tasks, break tasks into tiny physical steps, and talk in clock times. Tasks, projects and notes can be referred to by title, so "mark the dentist thing done" works.
 
-## Connect Google Calendar (Composio)
+## Connect your apps (Composio)
 
-1. Get an API key at [dashboard.composio.dev](https://dashboard.composio.dev) and set `COMPOSIO_API_KEY` in `.env`, then restart.
-2. Each person goes to **Settings → Connections → Connect Google Calendar** and signs in with Google once. Every account connects its own calendar, and Composio holds the Google tokens, not ADHDial.
-3. Today then shows **"Next: Standup at 10:00 · in 25 min"** and a calendar card, task drawers get **Block time**, and Grok gets `calendar_events` and `schedule_time_block`.
+1. Get a **project API key** from the Composio developer platform ([dashboard.composio.dev](https://dashboard.composio.dev) → **Open Platform** (or **Switch** at the top left) → your project → Settings → API Keys). It starts with `ak_`. The `ck_` key shown in Composio's consumer dashboard is a different kind and is rejected.
+2. Set `COMPOSIO_API_KEY` in `.env` (or the stack's environment) and recreate the container. A plain restart keeps the old environment.
+3. Each person goes to **Settings → Connections** and connects the apps they use. Every account connects its own, and Composio holds the tokens, not ADHDial.
 
-**Settings → Connections → Composio MCP for Grok** also gives you Composio's hosted MCP URL. Add it to Grok as a second server and Grok can use Gmail, Slack, Notion and Composio's other 1000+ apps alongside ADHDial.
+What ADHDial reads, and nothing more:
+
+| App | What shows up |
+| --- | --- |
+| Google Calendar, Outlook | Events on Today and the "next event" nudge. Time blocks are written to Google Calendar. |
+| Gmail, Outlook | Mail you starred or flagged yourself, never the whole unread pile. |
+| Todoist, Google Tasks, Microsoft To Do (via Outlook) | Open tasks, dated ones first. |
+
+Mail and tasks appear in **Brain Dump → Waiting in your apps**, a few at a time. **Keep** drops one into your brain dump with a link back; **Not for me** stops it being offered. Nothing is imported on its own. Assistants get the same list through the `app_items` and `keep_app_item` MCP tools.
+
+Notion, Slack, Trello, Asana, Linear and ClickUp can be connected on the same screen for your assistant to use. **Composio MCP for Grok** gives you Composio's hosted MCP URL: add it to Grok as a second server and it can use those and Composio's other apps alongside ADHDial.
 
 ## How sync works
 

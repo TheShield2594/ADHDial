@@ -738,6 +738,36 @@ kbd {
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
 }
+.from-apps {
+  list-style: none;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.from-apps li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.7rem 0.9rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-sm);
+}
+.from-apps-icon {
+  display: inline-flex;
+  color: var(--muted);
+}
+.from-apps-body {
+  flex: 1;
+  min-width: 12rem;
+  overflow-wrap: anywhere;
+}
+.app-group {
+  margin: 0.75rem 0 0.35rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
 .fresh-token {
   display: grid;
   gap: 0.5rem;

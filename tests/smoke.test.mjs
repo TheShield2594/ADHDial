@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
@@ -141,4 +142,29 @@ test('review regressions: idempotent retries, bad input, ambiguity', async () =>
   const badDate = await call('schedule_time_block', { task: 'Retry me', start: '2026-02-31 10:00' })
   assert.match(badDate.content[0].text, /isn't a real date/)
   await c.close()
+})
+
+test('connected apps: safe without a key, and kept/dismissed items persist', async () => {
+  const u = agent()
+  // Reuse the admin from the first test.
+  assert.equal((await u('/api/auth/login', { method: 'POST', body: { email: 'a@x.com', password: 'password123' } })).status, 200)
+  assert.deepEqual((await u('/api/external')).body, { available: false, items: [], errors: [] })
+  assert.equal((await u('/api/integrations')).body.composio.configured, false)
+  assert.equal((await u('/api/integrations/not-an-app/connect', { method: 'POST' })).status, 404)
+  assert.equal((await u('/api/integrations/gmail/connect', { method: 'POST' })).status, 400, 'no Composio key on this server')
+
+  const source = { app: 'gmail', id: 't1', link: 'https://mail.google.com/mail/#all/t1' }
+  const ops = [
+    { type: 'addTask', args: { id: 'kept-1', now: 5, draft: { title: 'Reply: Invoice', status: 'inbox', source } } },
+    { type: 'addTask', args: { id: 'kept-2', now: 6, draft: { title: 'Reply: Invoice', status: 'inbox', source } } },
+    { type: 'hideExternal', args: { key: 'todoist:81' } },
+  ]
+  const d = (await u('/api/ops', { method: 'POST', body: { ops } })).body.data
+  assert.deepEqual(d.tasks.filter((t) => t.source).map((t) => t.id), ['kept-1'], 'the same email is only kept once')
+  assert.deepEqual(d.hiddenExternal, ['todoist:81'])
+  // And it really reached the database, not just the in-memory copy.
+  const sql = new DatabaseSync(path.join(dir, 'adhdial.db'), { readOnly: true })
+  assert.deepEqual(JSON.parse(sql.prepare("SELECT source FROM tasks WHERE id = 'kept-1'").get().source), source)
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM user_state WHERE hidden_external = '[\"todoist:81\"]'").get().n, 1)
+  sql.close()
 })

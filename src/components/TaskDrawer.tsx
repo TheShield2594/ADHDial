@@ -247,6 +247,13 @@ export function TaskDrawer() {
           <section className="field">
             <label htmlFor="notes">Notes</label>
             <textarea id="notes" rows={5} value={task.notes} onChange={(e) => updateTask(task.id, { notes: e.target.value })} placeholder="Links, details, anything…" />
+            {task.source?.link && /^https:\/\//.test(task.source.link) && (
+              <p className="hint">
+                <a href={task.source.link} target="_blank" rel="noopener noreferrer">
+                  Open where this came from →
+                </a>
+              </p>
+            )}
           </section>
 
           <button
