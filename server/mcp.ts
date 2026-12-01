@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { addDays, ENERGIES, externalDraft, freshExternal, safeTimeZone, STATUSES, suggestTasks, type Data, type Energy, type Op, type Task } from '../shared/model.ts'
+import { addDays, ENERGIES, externalDraft, freshExternal, repeatLabel, REPEAT_UNITS, safeTimeZone, STATUSES, suggestTasks, type Data, type Energy, type Op, type Repeat, type Task } from '../shared/model.ts'
 import type { DB } from './db.ts'
 import { uid } from './db.ts'
 import type { ComposioHub } from './composio.ts'
@@ -22,6 +22,10 @@ const fail = (msg: string) => ({ content: [{ type: 'text' as const, text: msg }]
 
 class UserError extends Error {}
 
+const repeatInput = z
+  .object({ every: z.number().int().min(1).max(365).default(1), unit: z.enum(REPEAT_UNITS as [Repeat['unit'], ...Repeat['unit'][]]) })
+  .describe('Repeat after it is done: {unit:"day"|"weekday"|"week"|"month", every:N}. The next copy appears when this one is completed. null stops repeating.')
+
 /** An MCP server scoped to one ADHDial account (resolved from its personal API token). */
 export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
   const db = {
@@ -38,6 +42,12 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
   const now = () => Date.now()
   const apply = (...ops: Op[]) => db.apply(ops).data
 
+  /** Completing a repeating task also creates its next copy, which needs an id and "today". */
+  const complete = (t: Task): Extract<Op, { type: 'completeTask' }> => ({
+    type: 'completeTask',
+    args: { id: t.id, now: now(), today: db.today(), ...(t.repeat && t.status !== 'done' ? { nextId: uid() } : {}) },
+  })
+
   const projectName = (d: Data, id: string | null) => (id ? d.projects.find((p) => p.id === id)?.name ?? null : null)
   const view = (t: Task, d: Data = db.data) => ({
     id: t.id,
@@ -52,6 +62,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
     due: t.due,
     left_off: t.leftOff || undefined,
     carried_over_times: t.rolledOver || undefined,
+    repeats: t.repeat ? repeatLabel(t.repeat) : undefined,
     steps: t.steps.length ? t.steps.map((s) => `${s.done ? '[x]' : '[ ]'} ${s.text} (${s.id})`) : undefined,
     notes: t.notes || undefined,
   })
@@ -261,6 +272,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
         due: z.string().optional().describe('Real deadline, YYYY-MM-DD'),
         steps: z.array(z.string()).optional().describe('Tiny concrete steps'),
         status: z.enum(['next', 'doing', 'someday', 'inbox']).default('next'),
+        repeat: repeatInput.optional(),
       },
     },
     safe((a) => {
@@ -274,6 +286,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
         estimate: a.estimate_minutes ?? null,
         due: a.due ?? null,
         steps: (a.steps ?? []).map((text) => ({ id: uid(), text, done: false })),
+        repeat: (a.repeat ?? null) as Repeat | null,
       }
       const ops: Op[] = [{ type: 'addTask', args: { id, now: now(), draft } }]
       if (a.today || a.big3) ops.push({ type: 'planForToday', args: { id, today: db.today(), big: !!a.big3 } })
@@ -298,6 +311,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
         estimate_minutes: z.number().int().positive().nullable().optional(),
         due: z.string().nullable().optional(),
         left_off: z.string().optional().describe('"Where I left off" breadcrumb'),
+        repeat: repeatInput.nullable().optional(),
       },
     },
     safe((a) => {
@@ -311,13 +325,15 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
       if (a.estimate_minutes !== undefined) patch.estimate = a.estimate_minutes
       if (a.due !== undefined) patch.due = a.due
       if (a.left_off !== undefined) patch.leftOff = a.left_off
+      if (a.repeat !== undefined) patch.repeat = a.repeat as Repeat | null
       const ops: Op[] = []
       const wantDone = patch.status === 'done'
       if (wantDone) delete patch.status
       // Reopening a finished task clears its completion before the new status is applied.
       if (patch.status && t.status === 'done') ops.push({ type: 'reopenTask', args: { id: t.id } })
       if (Object.keys(patch).length) ops.push({ type: 'updateTask', args: { id: t.id, patch } })
-      if (wantDone) ops.push({ type: 'completeTask', args: { id: t.id, now: now() } })
+      // Complete with the rule this update sets, so a new repeat takes effect on this very completion.
+      if (wantDone) ops.push(complete({ ...t, ...patch, status: t.status }))
       const d = ops.length ? apply(...ops) : db.data
       return view(d.tasks.find((x) => x.id === t.id)!, d)
     }),
@@ -328,10 +344,12 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
     { title: 'Complete a task', description: 'Mark a task done (all its steps too). Celebrate it!', inputSchema: { task: taskRef } },
     safe(({ task }) => {
       const t = findTask(task)
-      apply({ type: 'completeTask', args: { id: t.id, now: now() } })
+      const op = complete(t)
+      const d = apply(op)
       const today = db.today()
-      const n = db.data.tasks.filter((x) => x.doneAt && new Date(x.doneAt).toLocaleDateString('en-CA', { timeZone: tz() }) === today).length
-      return `Done: "${t.title}". That's ${n} win${n === 1 ? '' : 's'} today.`
+      const n = d.tasks.filter((x) => x.doneAt && new Date(x.doneAt).toLocaleDateString('en-CA', { timeZone: tz() }) === today).length
+      const next = op.args.nextId ? d.tasks.find((x) => x.id === op.args.nextId) : undefined
+      return `Done: "${t.title}". That's ${n} win${n === 1 ? '' : 's'} today.${next ? ` It repeats, so the next one is planned for ${next.plannedFor ?? next.due}.` : ''}`
     }),
   )
 

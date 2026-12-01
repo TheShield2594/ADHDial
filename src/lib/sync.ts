@@ -1,6 +1,6 @@
 import type { Data, Op } from '../../shared/model'
-import { emptyData } from '../../shared/model'
-import { getData, rebase, setOpListener, useStore, type Account } from '../store'
+import { emptyData, takeBatch } from '../../shared/model'
+import { getData, rebase, setInFlight, setOpListener, useStore, type Account } from '../store'
 import { useFocus } from './focus'
 
 /**
@@ -66,51 +66,91 @@ const setStatus = (syncStatus: ReturnType<typeof useStore.getState>['syncStatus'
 function endSession() {
   generation++
   if (flushTimer) clearTimeout(flushTimer)
+  flushTimer = null
+  setInFlight(0)
+  batchLimit = MAX_BATCH
   useStore.setState({ ...emptyData(), account: null, pending: [], version: 0, syncStatus: 'signedout' })
   useFocus.getState().reset()
 }
 
 let flushTimer: ReturnType<typeof setTimeout> | null = null
+let flushDue = 0
 let flushing = false
 let retryMs = 1000
+
+/** The server takes up to 500 ops and 10 MB per request; stay well inside both. */
+const MAX_BATCH = 200
+const MAX_BYTES = 2_000_000
+/** Shrinks while a rejected batch is being split up to find the op the server won't take. */
+let batchLimit = MAX_BATCH
+/** Reload the server's copy after a refused change, so what's on screen matches what was saved. */
+let pullAfter = false
 
 async function flush() {
   flushTimer = null
   if (flushing) return
-  const batch = useStore.getState().pending
   const status = useStore.getState().syncStatus
+  const batch = takeBatch(useStore.getState().pending, batchLimit, MAX_BYTES)
   if (!batch.length || status === 'signedout' || status === 'local' || status === 'connecting') return
   const g = generation
   flushing = true
+  // Until the server answers, these ops are frozen: later edits queue behind them instead of merging in.
+  setInFlight(batch.length)
   setStatus('saving')
   try {
     const r = await api<StateResponse>('/api/ops', { method: 'POST', body: JSON.stringify({ ops: batch }) })
     if (!current(g)) return
     const rest = useStore.getState().pending.slice(batch.length)
+    setInFlight(0)
     rebase(r.data, r.version, rest)
     retryMs = 1000
+    batchLimit = Math.min(MAX_BATCH, batchLimit * 2)
     setStatus(rest.length ? 'saving' : 'synced')
     if (rest.length) schedule(200)
   } catch (e) {
     if (!current(g)) return
-    if ((e as ApiError).status === 400) {
-      // The server rejected this batch outright — drop it rather than retrying forever.
-      useStore.setState({ pending: useStore.getState().pending.slice(batch.length) })
-      void pull(true)
-    } else if ((e as ApiError).status !== 401) {
+    setInFlight(0)
+    const code = (e as ApiError).status
+    if (code === 400 || code === 413) {
+      if (batch.length > 1) {
+        // Something in here was refused (or it was too big). Split it and try the halves, so one
+        // bad op costs only itself, never the edits around it.
+        batchLimit = Math.ceil(batch.length / 2)
+        schedule(50)
+      } else {
+        // This single op can never be accepted: drop it and carry on with the rest.
+        console.warn('ADHDial: the server refused a change and it was dropped', batch[0], e)
+        useStore.setState({ pending: useStore.getState().pending.slice(1) })
+        batchLimit = MAX_BATCH
+        if (useStore.getState().pending.length) schedule(50)
+        else pullAfter = true // once `flushing` is released below, or pull() would skip it
+      }
+    } else if (code !== 401) {
       // Unknown outcome (network): safe to resend, because "add" ops are idempotent on the server.
       setStatus('offline')
       schedule((retryMs = Math.min(retryMs * 2, 30_000)))
     }
   } finally {
+    if (current(g)) setInFlight(0)
     flushing = false
+    if (pullAfter) {
+      pullAfter = false
+      if (current(g)) void pull(true)
+    }
   }
 }
 
+/** Flush within `ms`. An earlier flush that's already planned is kept, so steady typing can't put it off forever. */
 function schedule(ms = 600) {
+  const due = Date.now() + ms
+  if (flushTimer && flushDue <= due) return
   if (flushTimer) clearTimeout(flushTimer)
+  flushDue = due
   flushTimer = setTimeout(flush, ms)
 }
+
+/** A new local edit: soon when online, at the backoff pace when the server can't be reached. */
+const onLocalOp = () => schedule(useStore.getState().syncStatus === 'offline' ? Math.max(600, retryMs) : 600)
 
 async function pull(force = false) {
   const s = useStore.getState()
@@ -189,7 +229,7 @@ export async function startSync() {
       info = await discover()
     }
   }
-  setOpListener(() => schedule())
+  setOpListener(onLocalOp)
   if (useStore.getState().syncStatus !== 'offline') setStatus('connecting')
   await connectWithRetry()
   if (started) return

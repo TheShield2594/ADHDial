@@ -168,3 +168,33 @@ test('connected apps: safe without a key, and kept/dismissed items persist', asy
   assert.equal(sql.prepare("SELECT count(*) AS n FROM user_state WHERE hidden_external = '[\"todoist:81\"]'").get().n, 1)
   sql.close()
 })
+
+test('repeating tasks: created over MCP, stored in the database, next copy on completion', async () => {
+  const u = agent()
+  assert.equal((await u('/api/auth/login', { method: 'POST', body: { email: 'a@x.com', password: 'password123' } })).status, 200)
+  const c = await mcp((await u('/api/tokens', { method: 'POST', body: { name: 'r' } })).body.token)
+  const created = JSON.parse((await c.callTool({ name: 'add_task', arguments: { title: 'Take meds', repeat: { unit: 'day' }, today: true } })).content[0].text).created
+  assert.equal(created.repeats, 'Every day')
+  const done = await c.callTool({ name: 'complete_task', arguments: { task: 'Take meds' } })
+  assert.match(done.content[0].text, /next one is planned for/)
+  await c.close()
+
+  const tasks = (await u('/api/state')).body.data.tasks.filter((t) => t.title === 'Take meds')
+  assert.equal(tasks.length, 2)
+  const open = tasks.find((t) => t.status !== 'done')
+  const sql = new DatabaseSync(path.join(dir, 'adhdial.db'), { readOnly: true })
+  assert.deepEqual(JSON.parse(sql.prepare('SELECT repeat FROM tasks WHERE id = ?').get(open.id).repeat), { every: 1, unit: 'day' })
+  sql.close()
+
+  // Setting a repeat while completing over MCP creates the next copy straight away.
+  const c2 = await mcp((await u('/api/tokens', { method: 'POST', body: { name: 'r2' } })).body.token)
+  await c2.callTool({ name: 'add_task', arguments: { title: 'Bins out' } })
+  const res = await c2.callTool({ name: 'update_task', arguments: { task: 'Bins out', status: 'done', repeat: { unit: 'week' } } })
+  assert.ok(!res.isError, res.content[0].text)
+  await c2.close()
+  assert.equal((await u('/api/state')).body.data.tasks.filter((t) => t.title === 'Bins out' && t.status === 'next').length, 1)
+
+  // A batch the server refuses is answered with 400, so the client can split it; an oversized body gets 413.
+  assert.equal((await u('/api/ops', { method: 'POST', body: { ops: Array.from({ length: 501 }, () => ({ type: 'unplan', args: { id: 'x' } })) } })).status, 400)
+  assert.equal((await u('/api/ops', { method: 'POST', body: { ops: [{ type: 'saveShutdown', args: { day: '2026-01-01', text: 'x'.repeat(11 * 1024 * 1024) } }] } })).status, 413)
+})

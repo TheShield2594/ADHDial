@@ -15,7 +15,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg'],
-      workbox: { navigateFallbackDenylist: [/^\/api\//, /^\/mcp/] },
+      workbox: { navigateFallbackDenylist: [/^\/api\//, /^\/mcp/], importScripts: ['notification-click.js'] },
       manifest: {
         name: 'ADHDial',
         short_name: 'ADHDial',
