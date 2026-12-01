@@ -172,6 +172,16 @@ export interface Settings {
   focusNudge: boolean
 }
 
+/** Something let go of: kept for {@link TRASH_DAYS} days so it can come back, then gone for good. */
+export type Trashed<T> = T & { deletedAt: number }
+export interface Trash {
+  tasks: Trashed<Task>[]
+  notes: Trashed<Note>[]
+}
+/** How long let-go tasks and notes can still be restored. */
+export const TRASH_DAYS = 30
+export const TRASH_MS = TRASH_DAYS * 86_400_000
+
 export interface Data {
   tasks: Task[]
   projects: Project[]
@@ -185,6 +195,8 @@ export interface Data {
   hiddenExternal: string[]
   /** Weekly review: intentions for the week, keyed by that week's Monday (YYYY-MM-DD) */
   reviews: Record<string, string>
+  /** Recently let go: tasks and notes that can still be restored. Never shown in any other list. */
+  trash: Trash
 }
 
 export type Draft = Partial<Omit<Task, 'id' | 'createdAt'>> & { title: string }
@@ -532,6 +544,7 @@ export function emptyData(): Data {
     onboarded: false,
     hiddenExternal: [],
     reviews: {},
+    trash: { tasks: [], notes: [] },
   }
 }
 
@@ -596,11 +609,21 @@ export function carryCount(t: Task, today: string): number {
 /** Carried this many times, it's worth a gentle "break it down, park it, or let it go?" */
 export const CARRY_PROMPT_AT = 3
 
+const trashOf = (d: Data): Trash => d.trash ?? { tasks: [], notes: [] }
+const inTrash = (d: Data, kind: keyof Trash, id: string) => trashOf(d)[kind].some((x) => x.id === id)
+/** The item without its let-go time (anything restored is live again). */
+const strip = <T extends object>(x: T): T => {
+  const { deletedAt: _d, ...rest } = x as T & { deletedAt?: number }
+  void _d
+  return rest as T
+}
+
 export const ops = {
   // "add" ops are idempotent (same id twice = no-op), so a retried sync batch can't duplicate anything.
   // A draft kept from a connected app is also a no-op if that same email/task is already here.
   addTask: (d: Data, a: { id: string; now: number; draft: Draft }): Data =>
-    d.tasks.some((t) => t.id === a.id || (!!a.draft.source && externalKey(t.source) === externalKey(a.draft.source)))
+    // (also when it was let go since: a retried add must never bring it back)
+    d.tasks.some((t) => t.id === a.id || (!!a.draft.source && externalKey(t.source) === externalKey(a.draft.source))) || inTrash(d, 'tasks', a.id)
       ? d
       : { ...d, tasks: [newTask(a.id, a.now, a.draft), ...d.tasks] },
   updateTask: (d: Data, a: { id: string; patch: Partial<Task> }): Data => {
@@ -631,10 +654,29 @@ export const ops = {
     const at = new Map(ids.map((id, i) => [id, slots[i]]))
     return { ...d, tasks: d.tasks.map((t) => (at.has(t.id) && at.get(t.id) !== t.order ? { ...t, order: at.get(t.id)! } : t)) }
   },
-  deleteTask: (d: Data, a: { id: string }): Data => ({ ...d, tasks: d.tasks.filter((t) => t.id !== a.id) }),
+  /**
+   * Let go: into Recently let go for 30 days, where it can be restored. Without `now` (or with
+   * `forever`) it's gone at once, which is what turning a task into a note does.
+   */
+  deleteTask: (d: Data, a: { id: string; now?: number; forever?: boolean }): Data => {
+    const t = d.tasks.find((x) => x.id === a.id)
+    if (!t) return d
+    const tasks = d.tasks.filter((x) => x.id !== a.id)
+    if (a.forever || typeof a.now !== 'number') return { ...d, tasks }
+    const trash = trashOf(d)
+    return { ...d, tasks, trash: { ...trash, tasks: [{ ...t, deletedAt: a.now }, ...trash.tasks.filter((x) => x.id !== a.id)] } }
+  },
   /** Undo: put a task back exactly as it was (a no-op if it's still there). */
-  restoreTask: (d: Data, a: { task: Task }): Data =>
-    !a.task || typeof a.task.id !== 'string' || d.tasks.some((t) => t.id === a.task.id) ? d : { ...d, tasks: [normalizeTask(a.task), ...d.tasks] },
+  restoreTask: (d: Data, a: { task: Task }): Data => {
+    if (!a.task || typeof a.task.id !== 'string' || d.tasks.some((t) => t.id === a.task.id)) return d
+    const trash = trashOf(d)
+    return { ...d, tasks: [normalizeTask(strip(a.task)), ...d.tasks], trash: { ...trash, tasks: trash.tasks.filter((x) => x.id !== a.task.id) } }
+  },
+  /** Back from Recently let go, as it was when it was let go. */
+  undeleteTask: (d: Data, a: { id: string }): Data => {
+    const t = trashOf(d).tasks.find((x) => x.id === a.id)
+    return t ? ops.restoreTask(d, { task: strip(t) }) : d
+  },
   /**
    * Done. A repeating task also leaves its next copy behind, which needs `today` and `nextId`
    * (passed in, so the browser and server create the very same task).
@@ -771,14 +813,41 @@ export const ops = {
   },
 
   addNote: (d: Data, a: { id: string; now: number; note?: Partial<Note> }): Data =>
-    d.notes.some((n) => n.id === a.id) ? d : { ...d, notes: [{ title: '', body: '', pinned: false, ...a.note, id: a.id, createdAt: a.now, updatedAt: a.now }, ...d.notes] },
+    d.notes.some((n) => n.id === a.id) || inTrash(d, 'notes', a.id) ? d : { ...d, notes: [{ title: '', body: '', pinned: false, ...a.note, id: a.id, createdAt: a.now, updatedAt: a.now }, ...d.notes] },
   updateNote: (d: Data, a: { id: string; now: number; patch: Partial<Note> }): Data => ({
     ...d,
     notes: d.notes.map((n) => (n.id === a.id ? { ...n, ...a.patch, id: n.id, updatedAt: a.now } : n)),
   }),
-  deleteNote: (d: Data, a: { id: string }): Data => ({ ...d, notes: d.notes.filter((n) => n.id !== a.id) }),
-  restoreNote: (d: Data, a: { note: Note }): Data =>
-    !a.note || typeof a.note.id !== 'string' || d.notes.some((n) => n.id === a.note.id) ? d : { ...d, notes: [a.note, ...d.notes] },
+  /** Into Recently let go for 30 days (gone at once without `now`, or with `forever`). */
+  deleteNote: (d: Data, a: { id: string; now?: number; forever?: boolean }): Data => {
+    const n = d.notes.find((x) => x.id === a.id)
+    if (!n) return d
+    const notes = d.notes.filter((x) => x.id !== a.id)
+    if (a.forever || typeof a.now !== 'number') return { ...d, notes }
+    const trash = trashOf(d)
+    return { ...d, notes, trash: { ...trash, notes: [{ ...n, deletedAt: a.now }, ...trash.notes.filter((x) => x.id !== a.id)] } }
+  },
+  restoreNote: (d: Data, a: { note: Note }): Data => {
+    if (!a.note || typeof a.note.id !== 'string' || d.notes.some((n) => n.id === a.note.id)) return d
+    const trash = trashOf(d)
+    return { ...d, notes: [strip(a.note), ...d.notes], trash: { ...trash, notes: trash.notes.filter((x) => x.id !== a.note.id) } }
+  },
+  undeleteNote: (d: Data, a: { id: string }): Data => {
+    const n = trashOf(d).notes.find((x) => x.id === a.id)
+    return n ? ops.restoreNote(d, { note: strip(n) }) : d
+  },
+  /**
+   * Clear out Recently let go: everything let go before `before` (the server does this daily
+   * with 30 days ago), or just the items in `ids` ("Delete now").
+   */
+  purgeTrash: (d: Data, a: { before?: number; ids?: string[] }): Data => {
+    const trash = trashOf(d)
+    const ids = new Set(Array.isArray(a.ids) ? a.ids : [])
+    const keep = <T extends { id: string; deletedAt: number }>(x: T) => !ids.has(x.id) && !(typeof a.before === 'number' && x.deletedAt < a.before)
+    const tasks = trash.tasks.filter(keep)
+    const notes = trash.notes.filter(keep)
+    return tasks.length === trash.tasks.length && notes.length === trash.notes.length ? d : { ...d, trash: { tasks, notes } }
+  },
 
   checkIn: (d: Data, a: { day: string; checkIn: CheckIn }): Data => ({ ...d, checkIns: { ...d.checkIns, [a.day]: a.checkIn } }),
   // The id is the focus block's id, so two tabs (or a retry) logging the same block count it once.
@@ -889,9 +958,20 @@ export function normalize(input: unknown): Data {
   const projects = d.projects
     .filter((p): p is Project => obj(p) && typeof p.id === 'string' && typeof p.name === 'string')
     .map((p) => ({ id: p.id, name: p.name, emoji: str(p.emoji, '✨'), color: str(p.color, PALETTE[0]), why: str(p.why), archived: !!p.archived, createdAt: num(p.createdAt, now) }))
-  const notes = d.notes
-    .filter((n): n is Note => obj(n) && typeof n.id === 'string')
-    .map((n) => ({ id: n.id, title: str(n.title), body: str(n.body), pinned: !!n.pinned, createdAt: num(n.createdAt, now), updatedAt: num(n.updatedAt, now) }))
+  const cleanNote = (n: Note): Note => ({ id: n.id, title: str(n.title), body: str(n.body), pinned: !!n.pinned, createdAt: num(n.createdAt, now), updatedAt: num(n.updatedAt, now) })
+  const notes = d.notes.filter((n): n is Note => obj(n) && typeof n.id === 'string').map(cleanNote)
+  // Recently let go: anything without a let-go time (or that's also live) is left out.
+  const tr = obj(d.trash) ? (d.trash as Partial<Trash>) : {}
+  const when = (x: { deletedAt?: unknown }) => num(x.deletedAt, -1)
+  const live = new Set([...tasks.map((t) => t.id), ...notes.map((n) => n.id)])
+  const trash: Trash = {
+    tasks: (Array.isArray(tr.tasks) ? tr.tasks : [])
+      .filter((t): t is Trashed<Task> => obj(t) && typeof t.id === 'string' && typeof t.title === 'string' && when(t) >= 0 && !live.has(t.id))
+      .map((t) => ({ ...normalizeTask(t, now), deletedAt: when(t) })),
+    notes: (Array.isArray(tr.notes) ? tr.notes : [])
+      .filter((n): n is Trashed<Note> => obj(n) && typeof n.id === 'string' && when(n) >= 0 && !live.has(n.id))
+      .map((n) => ({ ...cleanNote(n), deletedAt: when(n) })),
+  }
   const settings = cleanSettings({ ...defaultSettings, ...(obj(d.settings) ? d.settings : {}) })
   return {
     tasks,
@@ -904,6 +984,7 @@ export function normalize(input: unknown): Data {
     onboarded: d.onboarded ?? true,
     hiddenExternal: Array.isArray(d.hiddenExternal) ? d.hiddenExternal.filter((k) => typeof k === 'string').slice(-HIDDEN_EXTERNAL_MAX) : [],
     reviews: obj(d.reviews) ? Object.fromEntries(Object.entries(d.reviews).filter(([k, v]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === 'string')) : {},
+    trash,
   }
 }
 

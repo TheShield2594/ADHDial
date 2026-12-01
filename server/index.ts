@@ -3,7 +3,7 @@ import { existsSync, readFileSync, renameSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { freshExternal, normalize, safeDayStart, safeTimeZone, type Op } from '../shared/model.ts'
+import { freshExternal, normalize, safeDayStart, safeTimeZone, TRASH_MS, type Op } from '../shared/model.ts'
 import { parseOp } from '../shared/schema.ts'
 import { DB, secret, type Role, type User } from './db.ts'
 import {
@@ -427,7 +427,22 @@ function legacyData() {
   }
 }
 
-setInterval(() => db.pruneSessions(), 3600_000).unref()
+/** Recently let go keeps things for 30 days, then they're gone for good. */
+function purgeTrash() {
+  const before = Date.now() - TRASH_MS
+  for (const uid of db.usersWithOldTrash(before)) {
+    try {
+      db.apply(uid, [{ type: 'purgeTrash', args: { before } }])
+    } catch (e) {
+      console.error('Clearing out let-go items failed', e)
+    }
+  }
+}
+purgeTrash()
+setInterval(() => {
+  db.pruneSessions()
+  purgeTrash()
+}, 3600_000).unref()
 
 const httpServer = app.listen(PORT, HOST, () => {
   console.log(`ADHDial ${VERSION} on http://${HOST}:${PORT}  ·  MCP at /mcp  ·  database in ${DATA_DIR}`)

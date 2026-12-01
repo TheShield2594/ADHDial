@@ -330,3 +330,29 @@ test('plan for any day and snooze: stored in the database and over MCP', async (
   assert.equal(rows.s2.snoozed_until, null, 'planning it again ends the snooze')
   db.close()
 })
+
+test('let go: kept in the database for 30 days and restorable after a reload', async () => {
+  const a = agent()
+  assert.equal((await a('/api/auth/login', { method: 'POST', body: { email: 'a@x.com', password: 'password123' } })).status, 200)
+  const ops = (...list) => a('/api/ops', { method: 'POST', body: { ops: list } })
+  await ops(
+    { type: 'addTask', args: { id: 'trash1', now: 30, draft: { title: 'Let me go', status: 'next' } } },
+    { type: 'addNote', args: { id: 'trashn', now: 30, note: { title: 'Old note' } } },
+    { type: 'deleteTask', args: { id: 'trash1', now: Date.now() } },
+    { type: 'deleteNote', args: { id: 'trashn', now: 5 } },
+  )
+  const db = new DatabaseSync(path.join(dir, 'adhdial.db'))
+  assert.ok(db.prepare("SELECT deleted_at FROM tasks WHERE id = 'trash1'").get().deleted_at > 0, 'kept, marked as let go')
+  db.close()
+  const s = (await a('/api/state')).body.data
+  assert.ok(!s.tasks.some((t) => t.id === 'trash1'), 'not in any list')
+  assert.equal(s.trash.tasks.find((t) => t.id === 'trash1').title, 'Let me go')
+  await ops({ type: 'undeleteTask', args: { id: 'trash1' } })
+  const s2 = (await a('/api/state')).body.data
+  assert.ok(s2.tasks.some((t) => t.id === 'trash1'), 'restored')
+  // The note was let go "long ago": the next clear-out removes it for good.
+  await ops({ type: 'purgeTrash', args: { before: Date.now() - 30 * 86_400_000 } })
+  const db2 = new DatabaseSync(path.join(dir, 'adhdial.db'))
+  assert.equal(db2.prepare("SELECT COUNT(*) AS n FROM notes WHERE id = 'trashn'").get().n, 0)
+  db2.close()
+})

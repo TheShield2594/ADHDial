@@ -97,8 +97,9 @@ const checkIn = z.object({ energy, mood: z.union([z.literal(1), z.literal(2), z.
 export const opArgs: { [K in OpType]: z.ZodType } = {
   addTask: z.object({ id, now: time, draft }),
   updateTask: z.object({ id, patch: taskPatch }),
-  deleteTask: z.object({ id }),
+  deleteTask: z.object({ id, now: time.optional(), forever: z.boolean().optional() }),
   restoreTask: z.object({ task: wholeTask }),
+  undeleteTask: z.object({ id }),
   completeTask: z.object({ id, now: time, today: day.optional(), nextId: id.optional() }),
   reopenTask: z.object({
     id,
@@ -124,8 +125,10 @@ export const opArgs: { [K in OpType]: z.ZodType } = {
 
   addNote: z.object({ id, now: time, note: z.object(noteFields).partial().optional() }),
   updateNote: z.object({ id, now: time, patch: z.object(noteFields).partial() }),
-  deleteNote: z.object({ id }),
+  deleteNote: z.object({ id, now: time.optional(), forever: z.boolean().optional() }),
   restoreNote: z.object({ note }),
+  undeleteNote: z.object({ id }),
+  purgeTrash: z.object({ before: time.optional(), ids: z.array(id).max(10_000).optional() }),
 
   checkIn: z.object({ day, checkIn }),
   logFocus: z.object({ id, taskId: id.nullable(), minutes: z.number().finite().min(0).max(1440), now: time }),

@@ -2572,6 +2572,12 @@ h1 .emoji {
   align-items: center;
   gap: 0.35rem;
 }
+.clip {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .grow {
   flex: 1;
   min-width: 0;

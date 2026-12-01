@@ -417,11 +417,16 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
 
   server.registerTool(
     'delete_task',
-    { title: 'Delete a task', description: 'Permanently delete a task ("let it go").', inputSchema: { task: taskRef }, annotations: { destructiveHint: true } },
+    {
+      title: 'Let a task go',
+      description: 'Let a task go. It moves to "Recently let go" in Settings, where it can be restored for 30 days.',
+      inputSchema: { task: taskRef },
+      annotations: { destructiveHint: true },
+    },
     safe(({ task }) => {
       const t = findTask(task)
-      apply({ type: 'deleteTask', args: { id: t.id } })
-      return `Let go of "${t.title}".`
+      apply({ type: 'deleteTask', args: { id: t.id, now: Date.now() } })
+      return `Let go of "${t.title}". It can be restored from Recently let go for 30 days.`
     }),
   )
 

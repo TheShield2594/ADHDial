@@ -383,3 +383,36 @@ test('new settings are kept in range', () => {
   assert.equal(emptyData().settings.focusNudge, false, 'cues are off by default')
   assert.equal(emptyData().settings.timeAnchor, 0)
 })
+
+test('let go: kept in Recently let go for 30 days, restorable, never re-added', () => {
+  const d0 = run(emptyData(),
+    { type: 'addTask', args: { id: 't', now: 1, draft: { title: 'Laundry', status: 'next' } } },
+    { type: 'addNote', args: { id: 'n', now: 1, note: { title: 'Idea' } } })
+  const gone = run(d0, { type: 'deleteTask', args: { id: 't', now: 1000 } }, { type: 'deleteNote', args: { id: 'n', now: 2000 } })
+  assert.equal(gone.tasks.length, 0, 'hidden from every list')
+  assert.equal(gone.trash.tasks[0].deletedAt, 1000)
+  assert.equal(gone.trash.notes[0].id, 'n')
+  assert.equal(run(gone, { type: 'addTask', args: { id: 't', now: 1, draft: { title: 'Laundry' } } }).tasks.length, 0, 'a retried add never brings it back')
+
+  const back = run(gone, { type: 'undeleteTask', args: { id: 't' } }, { type: 'undeleteNote', args: { id: 'n' } })
+  assert.deepEqual(back.tasks, d0.tasks, 'restored exactly, without its let-go time')
+  assert.deepEqual(back.notes, d0.notes)
+  assert.equal(back.trash.tasks.length + back.trash.notes.length, 0)
+
+  const undo = run(gone, { type: 'restoreTask', args: { task: d0.tasks[0] } })
+  assert.equal(undo.trash.tasks.length, 0, 'Undo takes it out of the trash too')
+
+  assert.equal(run(d0, { type: 'deleteTask', args: { id: 't', forever: true } }).trash.tasks.length, 0, 'forever skips the trash')
+  assert.equal(run(d0, { type: 'deleteTask', args: { id: 't' } }).trash.tasks.length, 0, 'older clients without a time still delete')
+
+  const purged = run(gone, { type: 'purgeTrash', args: { before: 1500 } })
+  assert.equal(purged.trash.tasks.length, 0, 'older than the cut-off: gone')
+  assert.equal(purged.trash.notes.length, 1, 'newer: kept')
+  assert.equal(run(purged, { type: 'purgeTrash', args: { before: 1500 } }), purged, 'nothing to clear is a no-op')
+  assert.equal(run(gone, { type: 'purgeTrash', args: { ids: ['n'] } }).trash.notes.length, 0, 'clear one away now')
+
+  const n = normalize({ tasks: [], projects: [], notes: [], trash: { tasks: [{ id: 'x', title: 'y', deletedAt: 5 }, { id: 'z', title: 'no time' }], notes: 'junk' } })
+  assert.equal(n.trash.tasks.length, 1)
+  assert.equal(n.trash.tasks[0].status, 'next', 'trashed tasks are normalized too')
+  assert.deepEqual(n.trash.notes, [])
+})

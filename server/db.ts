@@ -161,6 +161,11 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE tasks ADD COLUMN snoozed_until TEXT;
   `,
+  // Recently let go: kept for 30 days, then purged.
+  `
+  ALTER TABLE tasks ADD COLUMN deleted_at INTEGER;
+  ALTER TABLE notes ADD COLUMN deleted_at INTEGER;
+  `,
 ]
 
 /* ───────────── row mapping ───────────── */
@@ -276,6 +281,9 @@ export class DB {
   }
   passwordHash = (id: string) => str(this.get('SELECT password_hash FROM users WHERE id = ?', id)?.password_hash)
   listUsers = () => this.all('SELECT * FROM users ORDER BY created_at').map(this.toUser)
+  /** People with something let go before `before`, which is due to be cleared out. */
+  usersWithOldTrash = (before: number) =>
+    this.all('SELECT user_id FROM tasks WHERE deleted_at < ? UNION SELECT user_id FROM notes WHERE deleted_at < ?', before, before).map((r) => str(r.user_id))
 
   createUser(u: { email: string; name: string; passwordHash: string; role: Role }, initial?: Data): User {
     const id = uid()
@@ -403,10 +411,14 @@ export class DB {
     for (const r of this.all('SELECT * FROM shutdowns WHERE user_id = ?', userId)) shutdowns[str(r.day)] = str(r.text)
     const reviews: Record<string, string> = {}
     for (const r of this.all('SELECT * FROM reviews WHERE user_id = ?', userId)) reviews[str(r.week)] = str(r.text)
+    const taskRows = this.all('SELECT * FROM tasks WHERE user_id = ? ORDER BY created_at DESC', userId)
+    const noteRows = this.all('SELECT * FROM notes WHERE user_id = ? ORDER BY updated_at DESC', userId)
+    const gone = (r: Row) => numOrNull(r.deleted_at) !== null
+    const byLetGo = (a: { deletedAt: number }, b: { deletedAt: number }) => b.deletedAt - a.deletedAt
     const data: Data = {
-      tasks: this.all('SELECT * FROM tasks WHERE user_id = ? ORDER BY created_at DESC', userId).map(taskFromRow),
+      tasks: taskRows.filter((r) => !gone(r)).map(taskFromRow),
       projects: this.all('SELECT * FROM projects WHERE user_id = ? ORDER BY created_at', userId).map(projectFromRow),
-      notes: this.all('SELECT * FROM notes WHERE user_id = ? ORDER BY updated_at DESC', userId).map(noteFromRow),
+      notes: noteRows.filter((r) => !gone(r)).map(noteFromRow),
       checkIns,
       focusLog: this.all('SELECT * FROM focus_log WHERE user_id = ? ORDER BY at', userId).map(
         (r): FocusLog => ({ id: str(r.id), taskId: strOrNull(r.task_id), minutes: num(r.minutes), at: num(r.at) }),
@@ -416,6 +428,10 @@ export class DB {
       onboarded: !!st.onboarded,
       hiddenExternal: json<string[]>(st.hidden_external, []),
       reviews,
+      trash: {
+        tasks: taskRows.filter(gone).map((r) => ({ ...taskFromRow(r), deletedAt: num(r.deleted_at) })).sort(byLetGo),
+        notes: noteRows.filter(gone).map((r) => ({ ...noteFromRow(r), deletedAt: num(r.deleted_at) })).sort(byLetGo),
+      },
     }
     const entry = { data, version: num(st.version) }
     this.cache.set(userId, entry)
@@ -452,10 +468,13 @@ export class DB {
    * That makes diffing cheap: anything not `===` to its old self gets written.
    */
   private writeDiff(userId: string, a: Data, b: Data) {
-    diff(a.tasks, b.tasks, (t) =>
+    // Let-go items live in the same tables, marked with `deleted_at`.
+    const allTasks = (d: Data): (Task & { deletedAt?: number })[] => (d.trash?.tasks.length ? [...d.tasks, ...d.trash.tasks] : d.tasks)
+    const allNotes = (d: Data): (Note & { deletedAt?: number })[] => (d.trash?.notes.length ? [...d.notes, ...d.trash.notes] : d.notes)
+    diff(allTasks(a), allTasks(b), (t) =>
       this.run(
-        `INSERT OR REPLACE INTO tasks (user_id, id, title, notes, status, project_id, energy, estimate, spent, steps, planned_for, big, due, left_off, rolled_over, created_at, done_at, source, repeat, carried_from, sort_order, waiting_on, follow_up, snoozed_until)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT OR REPLACE INTO tasks (user_id, id, title, notes, status, project_id, energy, estimate, spent, steps, planned_for, big, due, left_off, rolled_over, created_at, done_at, source, repeat, carried_from, sort_order, waiting_on, follow_up, snoozed_until, deleted_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         userId,
         str(t.id),
         str(t.title),
@@ -480,6 +499,7 @@ export class DB {
         str(t.waitingOn),
         strOrNull(t.followUp),
         strOrNull(t.snoozedUntil),
+        numOrNull(t.deletedAt),
       ),
       (id) => this.run('DELETE FROM tasks WHERE user_id = ? AND id = ?', userId, id),
     )
@@ -497,9 +517,9 @@ export class DB {
       ),
       (id) => this.run('DELETE FROM projects WHERE user_id = ? AND id = ?', userId, id),
     )
-    diff(a.notes, b.notes, (n) =>
+    diff(allNotes(a), allNotes(b), (n) =>
       this.run(
-        'INSERT OR REPLACE INTO notes (user_id, id, title, body, pinned, created_at, updated_at) VALUES (?,?,?,?,?,?,?)',
+        'INSERT OR REPLACE INTO notes (user_id, id, title, body, pinned, created_at, updated_at, deleted_at) VALUES (?,?,?,?,?,?,?,?)',
         userId,
         str(n.id),
         str(n.title),
@@ -507,6 +527,7 @@ export class DB {
         n.pinned ? 1 : 0,
         num(n.createdAt, Date.now()),
         num(n.updatedAt, Date.now()),
+        numOrNull(n.deletedAt),
       ),
       (id) => this.run('DELETE FROM notes WHERE user_id = ? AND id = ?', userId, id),
     )
@@ -533,7 +554,7 @@ export class DB {
 }
 
 function emptyish(): Data {
-  return { tasks: [], projects: [], notes: [], checkIns: {}, focusLog: [], shutdowns: {}, settings: { ...defaultSettings }, onboarded: false, hiddenExternal: [], reviews: {} }
+  return { tasks: [], projects: [], notes: [], checkIns: {}, focusLog: [], shutdowns: {}, settings: { ...defaultSettings }, onboarded: false, hiddenExternal: [], reviews: {}, trash: { tasks: [], notes: [] } }
 }
 
 /** Same keys, and every value identical (`===`). */
@@ -567,6 +588,8 @@ function sameData(a: Data, b: Data): boolean {
     rec(a.checkIns, b.checkIns) &&
     rec(a.shutdowns, b.shutdowns) &&
     rec(a.reviews ?? {}, b.reviews ?? {}) &&
+    list(a.trash?.tasks ?? [], b.trash?.tasks ?? []) &&
+    list(a.trash?.notes ?? [], b.trash?.notes ?? []) &&
     shallowSame(a.settings, b.settings) &&
     a.onboarded === b.onboarded
   )

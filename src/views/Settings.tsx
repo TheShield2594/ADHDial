@@ -6,6 +6,7 @@ import { startTour } from '../lib/tour'
 import { Connections } from './Connections'
 import { AccountSection, PeopleSection } from './Account'
 import { PageHelp } from '../components/Tour'
+import { RecentlyLetGo } from './LetGo'
 
 // Each swatch shows another scheme, so its colours live in styles.css next to that scheme's tokens.
 const SCHEMES = [
@@ -237,6 +238,8 @@ export function Settings() {
       {account && <AccountSection />}
       {account?.role === 'admin' && <PeopleSection />}
       <Connections />
+
+      <RecentlyLetGo />
 
       <section className="card settings">
         <h3>Your data</h3>
