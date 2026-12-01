@@ -27,6 +27,16 @@ export default defineConfig({
         theme_color: '#44698F',
         background_color: '#F1F3F2',
         display: 'standalone',
+        start_url: '/',
+        scope: '/',
+        // Share text or a link from any app → it lands in Brain Dump (see src/lib/capture.ts).
+        share_target: { action: '/share', method: 'GET', params: { title: 'title', text: 'text', url: 'url' } },
+        // Long-press the app icon.
+        shortcuts: [
+          { name: 'Brain dump', short_name: 'Dump', description: 'Catch a thought', url: '/?go=dump', icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' }] },
+          { name: 'Start focus', short_name: 'Focus', description: 'Start a focus block', url: '/?go=focus', icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' }] },
+          { name: 'Today', short_name: 'Today', url: '/#/today', icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' }] },
+        ],
         icons: [
           { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
           { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'maskable' },

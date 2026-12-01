@@ -567,6 +567,26 @@ export const externalDraft = (i: ExternalItem): Draft => ({
   source: { app: i.app, id: i.id, ...(i.link ? { link: i.link } : {}) },
 })
 
+/**
+ * Something shared to ADHDial from another app (the share sheet): straight into the brain dump,
+ * no questions. Apps put a link in `url`, in `text`, or both; the title is the first thing
+ * that reads like words, and anything else goes in the notes.
+ */
+export function sharedDraft(input: { title?: string | null; text?: string | null; url?: string | null }): Draft | null {
+  const clean = (v: string | null | undefined) => (typeof v === 'string' ? v.trim().slice(0, 10_000) : '')
+  const title = clean(input.title)
+  const text = clean(input.text)
+  let url = clean(input.url)
+  if (!url) url = text.match(/https?:\/\/\S+/)?.[0] ?? ''
+  const words = text.replace(url, '').trim()
+  const lines = words.split('\n').map((l) => l.trim()).filter(Boolean)
+  const head = title || lines[0] || url
+  if (!head) return null
+  const rest = title ? lines : lines.slice(1)
+  const notes = [...rest, url && url !== head ? url : ''].filter(Boolean).join('\n')
+  return { title: head.length > 300 ? `${head.slice(0, 298)}…` : head, status: 'inbox', notes }
+}
+
 /* ───────────── factories ───────────── */
 
 export function newTask(id: string, now: number, d: Draft): Task {

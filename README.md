@@ -9,7 +9,7 @@ It's a self-hosted, multi-user app with no ads or tracking. Each person signs in
 | | |
 |---|---|
 | **Today** | A daily energy and mood check-in, a **Big 3** for the day, *Pick for me*, the total planned time as a real finish time, a gentle overload warning, and a note from yesterday-you. Drag tasks into your own order, or switch to a **timeline** that slots today's tasks between calendar events, with a "now" line and a gentle note about what won't fit. |
-| **Brain Dump** | ⌘K / Ctrl+K from anywhere. Paste a messy list and each line becomes an item. Sort later, one item at a time: Today · Up next · Someday · It's a note · Let it go. |
+| **Brain Dump** | ⌘K / Ctrl+K from anywhere. Paste a messy list and each line becomes an item, or tap the mic and talk: each pause becomes its own item. Share text or a link from any app to ADHDial and it lands here. Long-press the installed app's icon for *Brain dump*, *Start focus* or *Today*. Sort later, one item at a time: Today · Up next · Someday · It's a note · Let it go. |
 | **Focus** | A visual time dial, tiny-step checklist, 2-minute wrap-up chime, thought parking lot, brown noise, focus buddy, and a "where I left off" breadcrumb. The timer keeps running on every page and syncs across devices: start it on the laptop, pause or stop it from the phone. |
 | **All tasks** | Every task in one place, including Someday and project-less ones. Filter by the time and energy you have right now ("I have 15 min, low battery"). |
 | **Projects** | A kanban board per project (Ideas → Up next → Doing → Done) with a *Doing* limit and a "Why this matters" banner. Cards can be put in your own order within a column. |

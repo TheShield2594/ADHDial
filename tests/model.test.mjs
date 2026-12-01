@@ -449,3 +449,12 @@ test('focus timer: shared ops agree on every device', () => {
   assert.equal(normalize({ tasks: [], projects: [], notes: [], focus: { phase: 'focus', endsAt: 'soon' } }).focus.phase, 'idle', 'a broken timer from a backup is idle')
   assert.equal(normalize({ tasks: [], projects: [], notes: [] }).focus.phase, 'idle')
 })
+
+test('shared from another app: straight into the brain dump, link kept in the notes', async () => {
+  const { sharedDraft } = await import('../shared/model.ts')
+  assert.deepEqual(sharedDraft({ title: 'A good article', url: 'https://ex.com/a' }), { title: 'A good article', status: 'inbox', notes: 'https://ex.com/a' })
+  assert.deepEqual(sharedDraft({ text: 'Read this later https://ex.com/b' }), { title: 'Read this later', status: 'inbox', notes: 'https://ex.com/b' }, 'a link inside the text is found')
+  assert.deepEqual(sharedDraft({ text: 'https://ex.com/c' }), { title: 'https://ex.com/c', status: 'inbox', notes: '' }, 'just a link is its own title')
+  assert.deepEqual(sharedDraft({ text: 'Milk\nEggs' }), { title: 'Milk', status: 'inbox', notes: 'Eggs' })
+  assert.equal(sharedDraft({ title: ' ', text: '' }), null, 'nothing shared, nothing added')
+})

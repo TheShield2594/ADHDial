@@ -2572,6 +2572,11 @@ h1 .emoji {
   align-items: center;
   gap: 0.35rem;
 }
+/* Voice dump: listening is "the current thing", so it takes the focus colour. No motion. */
+.mic.on {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
 .clip {
   display: block;
   overflow: hidden;

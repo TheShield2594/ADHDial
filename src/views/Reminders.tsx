@@ -140,19 +140,19 @@ export function RemindersSection() {
           <HourSelect label="Wind down" value={settings.remindWindDownAt} onChange={(h) => update({ remindWindDownAt: h })} />
           <small className="muted">A nudge to close the day. Skipped once you have.</small>
         </label>
-        <div className="field">
-          <span>Quiet hours</span>
-          <div className="row gap wrap small">
-            <HourSelect label="Quiet from" value={settings.quietFrom} off="None" onChange={(h) => update({ quietFrom: h })} />
-            {settings.quietFrom != null && (
-              <>
-                until
-                <HourSelect label="Quiet until" value={settings.quietTo} off={null} onChange={(h) => update({ quietTo: h ?? 7 })} />
-              </>
-            )}
-          </div>
-          <small className="muted">No scheduled reminders in this window. A timer you started still says when it’s done.</small>
+      </div>
+      <div className="field">
+        <span>Quiet hours</span>
+        <div className="row gap wrap small">
+          <HourSelect label="Quiet from" value={settings.quietFrom} off="None" onChange={(h) => update({ quietFrom: h })} />
+          {settings.quietFrom != null && (
+            <>
+              until
+              <HourSelect label="Quiet until" value={settings.quietTo} off={null} onChange={(h) => update({ quietTo: h ?? 7 })} />
+            </>
+          )}
         </div>
+        <small className="muted">No scheduled reminders in this window. A timer you started still says when it’s done.</small>
       </div>
     </section>
   )

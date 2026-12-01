@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react'
 import { ListTodo, NotebookPen, Settings as Cog, Sparkles, Sunset } from 'lucide-react'
 import { useStore } from './store'
-import { useRoute, useUI } from './lib/nav'
+import { go, useRoute, useUI } from './lib/nav'
+import { takeLaunch, takeShared } from './lib/capture'
+import { useSyncReady } from './lib/sync'
+import { toast } from './lib/toast'
+import { useFocus } from './lib/focus'
+import { chime } from './lib/sound'
 import { Sidebar, TabBar, FocusPill } from './components/Sidebar'
 import { CommandPalette } from './components/CommandPalette'
 import { TaskDrawer } from './components/TaskDrawer'
@@ -90,6 +95,30 @@ function useTheme() {
   }, [theme, calm, scheme])
 }
 
+/**
+ * Things that came in from outside (the share sheet, a home-screen shortcut) are handled once
+ * the app is ready for them: signed in, data loaded, past the welcome screen.
+ */
+function useOutsideCapture(ready: boolean) {
+  useEffect(() => {
+    if (!ready) return
+    const shared = takeShared()
+    for (const d of shared) useStore.getState().addTask(d)
+    if (shared.length === 1) toast(`Saved to Brain Dump: “${shared[0].title.length > 40 ? `${shared[0].title.slice(0, 38)}…` : shared[0].title}”`)
+    else if (shared.length > 1) toast(`${shared.length} things saved to Brain Dump`)
+    const launch = takeLaunch()
+    if (launch === 'dump') useUI.getState().setPalette(true)
+    if (launch === 'focus') {
+      go('focus')
+      const f = useFocus.getState()
+      if (f.phase === 'idle') {
+        chime('start')
+        f.start('focus', useStore.getState().settings.focusMinutes)
+      }
+    }
+  }, [ready])
+}
+
 export default function App() {
   const route = useRoute()
   const onboarded = useStore((s) => s.onboarded)
@@ -98,6 +127,8 @@ export default function App() {
   useTheme()
   useFocusEngine()
   useChimes()
+  const syncReady = useSyncReady((s) => s.ready)
+  useOutsideCapture(syncReady && onboarded && syncStatus !== 'signedout' && syncStatus !== 'connecting')
 
   useEffect(() => {
     window.scrollTo(0, 0)

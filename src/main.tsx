@@ -9,7 +9,10 @@ import './styles.css'
 import App from './App.tsx'
 import { startSync } from './lib/sync'
 import { listenForNotificationClicks } from './lib/notify'
+import { readLaunch } from './lib/capture'
 
+// Opened from the share sheet or a home-screen shortcut? Note it before anything reads the address.
+readLaunch()
 void startSync()
 listenForNotificationClicks()
 
