@@ -15,7 +15,11 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg'],
-      workbox: { navigateFallbackDenylist: [/^\/api\//, /^\/mcp/], importScripts: ['notification-click.js'] },
+      workbox: {
+        // The self-hosted fonts are precached with the app, so the installed PWA looks right offline.
+        globPatterns: ['**/*.{js,css,html,svg,woff2}'],
+        navigateFallbackDenylist: [/^\/api\//, /^\/mcp/], importScripts: ['notification-click.js'],
+      },
       manifest: {
         name: 'ADHDial',
         short_name: 'ADHDial',
