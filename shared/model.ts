@@ -26,6 +26,14 @@ export interface TaskSource {
   app: string
   id: string
   link?: string
+  /** 'task' sources stay in sync with their app; 'mail' is just a link back */
+  kind?: 'mail' | 'task'
+  /** The list the task lives in, when the app needs it to write a change back */
+  list?: string
+  /** Title and due date as the app last showed them, so an edit there can follow without undoing an edit here */
+  seen?: { title: string; due: string | null }
+  /** The task is known to be completed in its app */
+  closed?: boolean
 }
 
 /** Something waiting in a connected app: a flagged email or an open task. Never stored — only offered. */
@@ -41,6 +49,8 @@ export interface ExternalItem {
   detail?: string
   due?: string | null
   link?: string
+  /** List id for apps that need it to write back */
+  list?: string
 }
 
 export interface Task {
@@ -194,6 +204,23 @@ export function addDays(key: string, n: number): string {
 const HIDDEN_EXTERNAL_MAX = 500
 export const externalKey = (s: TaskSource | null | undefined) => (s ? `${s.app}:${s.id}` : '')
 
+const SOURCE_NAMES: Record<string, string> = { todoist: 'Todoist', googletasks: 'Google Tasks', mstodo: 'Microsoft To Do', gmail: 'Gmail', outlook: 'Outlook' }
+export const sourceName = (app: string) => SOURCE_NAMES[app] ?? app
+
+/** Keep only the fields a source may have, with the right types (it arrives from clients and backups). */
+function cleanSource(x: Record<string, unknown>): TaskSource {
+  const seen = x.seen as Record<string, unknown> | undefined
+  return {
+    app: String(x.app),
+    id: String(x.id),
+    ...(typeof x.link === 'string' ? { link: x.link } : {}),
+    ...(x.kind === 'mail' || x.kind === 'task' ? { kind: x.kind } : {}),
+    ...(typeof x.list === 'string' ? { list: x.list } : {}),
+    ...(seen && typeof seen === 'object' && typeof seen.title === 'string' ? { seen: { title: seen.title, due: typeof seen.due === 'string' ? seen.due : null } } : {}),
+    ...(x.closed === true ? { closed: true } : {}),
+  }
+}
+
 /** Connected-app items that are neither already kept as a task nor dismissed. */
 export function freshExternal(d: Pick<Data, 'tasks' | 'hiddenExternal'>, items: ExternalItem[]): ExternalItem[] {
   const taken = new Set([...(d.hiddenExternal ?? []), ...d.tasks.map((t) => externalKey(t.source)).filter(Boolean)])
@@ -206,7 +233,14 @@ export const externalDraft = (i: ExternalItem): Draft => ({
   status: 'inbox',
   notes: [i.detail && (i.kind === 'mail' ? `From ${i.detail}` : i.detail), i.link].filter(Boolean).join('\n'),
   due: i.due ?? null,
-  source: { app: i.app, id: i.id, ...(i.link ? { link: i.link } : {}) },
+  source: {
+    app: i.app,
+    id: i.id,
+    kind: i.kind,
+    ...(i.link ? { link: i.link } : {}),
+    ...(i.list ? { list: i.list } : {}),
+    ...(i.kind === 'task' ? { seen: { title: i.title, due: i.due ?? null } } : {}),
+  },
 })
 
 /* ───────────── factories ───────────── */
@@ -289,6 +323,8 @@ export function seedData(today: string, idGen: () => string, now = Date.now()): 
 
 /* ───────────── ops ───────────── */
 
+const hideKey = (d: Data, key: unknown): Data =>
+  typeof key !== 'string' || !key || (d.hiddenExternal ?? []).includes(key) ? d : { ...d, hiddenExternal: [...(d.hiddenExternal ?? []), key].slice(-HIDDEN_EXTERNAL_MAX) }
 const mapTask = (d: Data, id: string, f: (t: Task) => Task): Data => ({ ...d, tasks: d.tasks.map((t) => (t.id === id ? f(t) : t)) })
 
 export const ops = {
@@ -305,7 +341,12 @@ export const ops = {
     void _c
     return mapTask(d, a.id, (t) => ({ ...t, ...patch }))
   },
-  deleteTask: (d: Data, a: { id: string }): Data => ({ ...d, tasks: d.tasks.filter((t) => t.id !== a.id) }),
+  // Letting go of a task that came from an app also stops it being brought back in.
+  deleteTask: (d: Data, a: { id: string }): Data => {
+    const key = externalKey(d.tasks.find((t) => t.id === a.id)?.source)
+    const next = { ...d, tasks: d.tasks.filter((t) => t.id !== a.id) }
+    return key ? hideKey(next, key) : next
+  },
   completeTask: (d: Data, a: { id: string; now: number }): Data =>
     mapTask(d, a.id, (t) => ({ ...t, status: 'done', doneAt: a.now, steps: t.steps.map((s) => ({ ...s, done: true })) })),
   reopenTask: (d: Data, a: { id: string }): Data => mapTask(d, a.id, (t) => ({ ...t, status: 'next', doneAt: null })),
@@ -371,8 +412,7 @@ export const ops = {
   },
   finishOnboarding: (d: Data, a: { name: string }): Data => ({ ...d, onboarded: true, settings: { ...d.settings, name: a.name } }),
   /** "Not for me": stop offering this connected-app item. Bounded, so it can't grow forever. */
-  hideExternal: (d: Data, a: { key: string }): Data =>
-    typeof a.key !== 'string' || !a.key || (d.hiddenExternal ?? []).includes(a.key) ? d : { ...d, hiddenExternal: [...(d.hiddenExternal ?? []), a.key].slice(-HIDDEN_EXTERNAL_MAX) },
+  hideExternal: (d: Data, a: { key: string }): Data => hideKey(d, a.key),
   importAll: (_d: Data, a: { data: Data }): Data => normalize(a.data),
 }
 
@@ -406,7 +446,7 @@ export function normalize(input: unknown): Data {
       steps: Array.isArray(t.steps) ? t.steps.filter((x) => obj(x) && typeof x.id === 'string' && typeof x.text === 'string').map((x) => ({ id: x.id, text: x.text, done: !!x.done })) : [],
       leftOff: str(t.leftOff),
       source: obj(t.source) && typeof t.source.app === 'string' && typeof t.source.id === 'string'
-        ? { app: t.source.app, id: t.source.id, ...(typeof t.source.link === 'string' ? { link: t.source.link } : {}) }
+        ? cleanSource(t.source)
         : null,
       spent: num(t.spent),
       rolledOver: num(t.rolledOver),

@@ -95,15 +95,17 @@ There are also two prompts: `plan_my_day` and `wind_down`. The server sends inst
 2. Set `COMPOSIO_API_KEY` in `.env` (or the stack's environment) and recreate the container. A plain restart keeps the old environment.
 3. Each person goes to **Settings → Connections** and connects the apps they use. Every account connects its own, and Composio holds the tokens, not ADHDial.
 
-What ADHDial reads, and nothing more:
+What each app does:
 
-| App | What shows up |
+| App | What happens |
 | --- | --- |
 | Google Calendar, Outlook | Events on Today and the "next event" nudge. Time blocks are written to Google Calendar. |
-| Gmail, Outlook | Mail you starred or flagged yourself, never the whole unread pile. |
-| Todoist, Google Tasks, Microsoft To Do (via Outlook) | Open tasks, dated ones first. |
+| Todoist, Google Tasks, Microsoft To Do (via Outlook) | Tasks sync both ways, on their own. |
+| Gmail, Outlook | Mail you starred or flagged yourself is offered, never the whole unread pile. |
 
-Mail and tasks appear in **Brain Dump → Waiting in your apps**, a few at a time. **Keep** drops one into your brain dump with a link back; **Not for me** stops it being offered. Nothing is imported on its own. Assistants get the same list through the `app_items` and `keep_app_item` MCP tools.
+**Tasks sync.** Wherever a task was written down, it shows up in Brain Dump with a small ⇄ chip, ready to sort like anything else. Done in ADHDial is done in the app, and done in the app is done in ADHDial. A rename or new date in the app follows too, unless you already edited it here. "Let it go" in ADHDial never deletes the task in its app; it just stops being brought in. Sync runs about every minute and a half while ADHDial is open (and whenever an assistant connects), and straight away when you finish a synced task. New tasks you write in ADHDial stay in ADHDial.
+
+**Mail is offered.** Starred and flagged mail appears under **Brain Dump → Waiting in your apps**, a few at a time. **Keep** drops one into your brain dump with a link back; **Not for me** stops it being offered. Assistants get the same list through the `app_items` and `keep_app_item` MCP tools.
 
 Notion, Slack, Trello, Asana, Linear, ClickUp and monday.com can be connected on the same screen for your assistant to use. **Composio MCP for Grok** gives you Composio's hosted MCP URL: add it to Grok as a second server and it can use those and Composio's other apps alongside ADHDial.
 

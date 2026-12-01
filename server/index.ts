@@ -25,6 +25,7 @@ import {
   verifyPassword,
 } from './auth.ts'
 import { ComposioHub, isApp } from './composio.ts'
+import { syncTasks, touchesSynced } from './sync.ts'
 import { createMcpServer } from './mcp.ts'
 import { dayRange } from './time.ts'
 
@@ -255,6 +256,8 @@ app.delete('/api/admin/users/:id', auth, adminOnly, (req, res) => {
 /* ───────────── your data (sync) ───────────── */
 
 app.get('/api/state', auth, (req, res) => {
+  // The app polls this, so it doubles as the heartbeat for task sync (spaced out inside).
+  void syncTasks(db, hub, req.user!.id)
   const { data, version } = db.load(req.user!.id)
   if (req.query.since !== undefined && Number(req.query.since) === version) return void res.status(204).end()
   res.json({ version, data, user: publicUser(req.user!) })
@@ -267,7 +270,10 @@ app.post('/api/ops', auth, (req, res) => {
   }
   try {
     for (const o of list as Op[]) if (o.type === 'importAll') o.args = { data: normalize(o.args?.data) }
+    const before = db.load(req.user!.id).data
     res.json(db.apply(req.user!.id, list as Op[]))
+    // Done (or reopened) here → tell the app it came from straight away.
+    if (touchesSynced(before, list as Op[])) void syncTasks(db, hub, req.user!.id, true)
   } catch (e) {
     bad(res, (e as Error).message)
   }

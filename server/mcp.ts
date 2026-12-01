@@ -5,6 +5,7 @@ import type { DB } from './db.ts'
 import { uid } from './db.ts'
 import type { ComposioHub } from './composio.ts'
 import { dayRange, fmtTime, zoned } from './time.ts'
+import { syncTasks, touchesSynced } from './sync.ts'
 
 const INSTRUCTIONS = `ADHDial is the personal task, project and notes system of someone with ADHD.
 You are helping them run their day. Be warm, brief and concrete. Never shame — no "overdue", say "carried over".
@@ -36,7 +37,14 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
 
   const tz = () => safeTimeZone(db.data.settings.timezone)
   const now = () => Date.now()
-  const apply = (...ops: Op[]) => db.apply(ops).data
+  // Each MCP request is a chance to catch up with connected task apps (spaced out inside).
+  void syncTasks(store, hub, userId)
+  const apply = (...ops: Op[]) => {
+    const before = db.data
+    const after = db.apply(ops).data
+    if (touchesSynced(before, ops)) void syncTasks(store, hub, userId, true)
+    return after
+  }
 
   const projectName = (d: Data, id: string | null) => (id ? d.projects.find((p) => p.id === id)?.name ?? null : null)
   const view = (t: Task, d: Data = db.data) => ({
@@ -603,7 +611,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
     {
       title: 'Waiting in their apps',
       description:
-        "Things waiting in the apps they connected: mail they starred/flagged themselves (Gmail, Outlook) and open tasks (Todoist, Google Tasks, Microsoft To Do). Items already kept as ADHDial tasks or dismissed are left out. Offer a few at a time — don't read out a long list.",
+        "Mail they starred/flagged themselves in Gmail or Outlook, which may deserve a task. Items already kept as ADHDial tasks or dismissed are left out. Offer a few at a time — don't read out a long list. (Tasks from Todoist, Google Tasks and Microsoft To Do need no tool: they sync into ADHDial on their own and completing them here completes them there.)",
       annotations: { readOnlyHint: true },
     },
     safe(async () => {

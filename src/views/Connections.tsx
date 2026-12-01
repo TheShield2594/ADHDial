@@ -223,8 +223,8 @@ export function Connections() {
           <>
             {integ?.composio.error && <p className="form-error">{integ.composio.error}</p>}
             <p className="muted small">
-              Connect what you already use. Each app asks you to sign in once, in a new tab. ADHDial only reads from them: your events show on Today, and mail you starred or
-              flagged plus open tasks are offered in Brain Dump for you to keep or skip.
+              Connect what you already use. Each app asks you to sign in once, in a new tab. Your events show on Today. Tasks from your task apps arrive in
+              Brain Dump on their own and stay in sync: done here is done there. Mail you starred or flagged is offered for you to keep or skip.
             </p>
             {appList(apps.filter((a) => a.pulls.length > 0))}
             {apps.some((a) => a.pulls.length === 0) && (

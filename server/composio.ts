@@ -27,10 +27,10 @@ export interface AppInfo {
  */
 export const APPS: AppInfo[] = [
   { slug: 'googlecalendar', name: 'Google Calendar', pulls: ['calendar'], blurb: 'Your day’s events, and time blocks for tasks' },
-  { slug: 'outlook', name: 'Outlook', pulls: ['calendar', 'mail', 'tasks'], blurb: 'Calendar, flagged mail and Microsoft To Do' },
+  { slug: 'outlook', name: 'Outlook', pulls: ['calendar', 'mail', 'tasks'], blurb: 'Calendar, flagged mail, and Microsoft To Do tasks kept in sync' },
   { slug: 'gmail', name: 'Gmail', pulls: ['mail'], blurb: 'Starred mail that’s waiting on you' },
-  { slug: 'todoist', name: 'Todoist', pulls: ['tasks'], blurb: 'Open tasks, dated ones first' },
-  { slug: 'googletasks', name: 'Google Tasks', pulls: ['tasks'], blurb: 'Open tasks, dated ones first' },
+  { slug: 'todoist', name: 'Todoist', pulls: ['tasks'], blurb: 'Tasks come in on their own; done here is done there' },
+  { slug: 'googletasks', name: 'Google Tasks', pulls: ['tasks'], blurb: 'Tasks come in on their own; done here is done there' },
   { slug: 'notion', name: 'Notion', pulls: [], blurb: 'For your assistant' },
   { slug: 'slack', name: 'Slack', pulls: [], blurb: 'For your assistant' },
   { slug: 'trello', name: 'Trello', pulls: [], blurb: 'For your assistant' },
@@ -52,6 +52,19 @@ const OUTLOOK_TODOS = 'OUTLOOK_LIST_TODO_TASKS'
 const GMAIL_FETCH = 'GMAIL_FETCH_EMAILS'
 const TODOIST_TASKS = 'TODOIST_GET_ALL_TASKS'
 const GTASKS_ALL = 'GOOGLETASKS_LIST_ALL_TASKS'
+const TODOIST_CLOSE = 'TODOIST_CLOSE_TASK'
+const GTASKS_PATCH = 'GOOGLETASKS_PATCH_TASK'
+const OUTLOOK_TODO_UPDATE = 'OUTLOOK_UPDATE_TODO_TASK'
+
+/** Sources of tasks that sync, by the `app` their items carry. Microsoft To Do rides on the Outlook connection. */
+export const TASK_APPS: Record<string, string> = { todoist: 'todoist', googletasks: 'googletasks', mstodo: 'outlook' }
+
+/** Every open task one app currently holds. `complete` is false if the listing may have been cut short. */
+export interface TaskListing {
+  app: string
+  complete: boolean
+  items: ExternalItem[]
+}
 
 /** Few enough to read at a glance; the point is a nudge, not a second inbox. */
 const PER_SOURCE = 15
@@ -318,17 +331,15 @@ export class AppBridge {
   }
 
   /**
-   * Things waiting in connected apps: mail the person starred/flagged themselves, and open
-   * tasks. Only explicit signals — never the whole unread pile. Each source fails on its own.
+   * Mail the person starred/flagged themselves — an explicit signal, never the whole unread
+   * pile. Offered, not imported. Each source fails on its own.
    */
   async items(): Promise<{ items: ExternalItem[]; errors: { app: string; message: string }[] }> {
     if (this.itemCache && Date.now() - this.itemCache.at < 120_000) return this.itemCache.value
     const on = await this.connected()
     const jobs: [string, () => Promise<ExternalItem[]>][] = []
     if (on.has('gmail')) jobs.push(['gmail', () => this.gmailStarred()])
-    if (on.has('outlook')) jobs.push(['outlook', () => this.outlookFlagged()], ['outlook', () => this.outlookTodos()])
-    if (on.has('todoist')) jobs.push(['todoist', () => this.todoistTasks()])
-    if (on.has('googletasks')) jobs.push(['googletasks', () => this.googleTasks()])
+    if (on.has('outlook')) jobs.push(['outlook', () => this.outlookFlagged()])
     const settled = await Promise.allSettled(jobs.map(([, f]) => f()))
     const items: ExternalItem[] = []
     const errors: { app: string; message: string }[] = []
@@ -339,6 +350,43 @@ export class AppBridge {
     const value = { items, errors }
     if (!errors.length) this.itemCache = { at: Date.now(), value }
     return value
+  }
+
+  /**
+   * Every open task in each connected task app, for syncing. An app that errors is left out
+   * entirely, so a hiccup there can never be mistaken for "all its tasks were completed".
+   */
+  async taskListings(): Promise<TaskListing[]> {
+    const on = await this.connected()
+    const jobs: (() => Promise<TaskListing>)[] = []
+    if (on.has('todoist')) jobs.push(() => this.todoistTasks())
+    if (on.has('googletasks')) jobs.push(() => this.googleTasks())
+    if (on.has('outlook')) jobs.push(() => this.outlookTodos())
+    const settled = await Promise.allSettled(jobs.map((f) => f()))
+    return settled.filter((s): s is PromiseFulfilledResult<TaskListing> => s.status === 'fulfilled').map((s) => s.value)
+  }
+
+  /** Mark a synced task done (or open again) in the app it came from. False = this app can't do that. */
+  async pushStatus(source: { app: string; id: string; list?: string }, to: 'done' | 'open'): Promise<boolean> {
+    if (source.app === 'todoist') {
+      if (to === 'open') return false // Composio's Todoist toolkit has no reopen tool
+      await this.call(TODOIST_CLOSE, [[['task_id', 'id'], source.id]])
+    } else if (source.app === 'googletasks') {
+      if (!source.list) return false
+      await this.call(GTASKS_PATCH, [
+        [['tasklist_id', 'tasklist'], source.list],
+        [['task_id', 'task'], source.id],
+        [['status'], to === 'done' ? 'completed' : 'needsAction'],
+      ])
+    } else if (source.app === 'mstodo') {
+      if (!source.list) return false
+      await this.call(OUTLOOK_TODO_UPDATE, [
+        [['todo_task_list_id', 'task_list_id'], source.list],
+        [['task_id', 'id'], source.id],
+        [['status'], to === 'done' ? 'completed' : 'notStarted'],
+      ])
+    } else return false
+    return true
   }
 
   private async gmailStarred() {
@@ -362,36 +410,66 @@ export class AppBridge {
     return normalizeOutlookMail(data).filter((m) => m.flagged !== false)
   }
 
-  private async outlookTodos() {
-    const lists = findObjects(await this.call(OUTLOOK_LISTS, [[['top'], 20]]), (o) => typeof o.id === 'string' && typeof o.displayName === 'string').slice(0, 6)
-    const out: ExternalItem[] = []
+  private async outlookTodos(): Promise<TaskListing> {
+    const lists = findObjects(await this.call(OUTLOOK_LISTS, [[['top'], 50]]), (o) => typeof o.id === 'string' && typeof o.displayName === 'string')
+    const items: ExternalItem[] = []
+    let complete = lists.length < 50
     for (const l of lists) {
-      const data = await this.call(OUTLOOK_TODOS, [
-        [['todo_task_list_id', 'task_list_id', 'list_id'], l.id],
-        [['filter'], "status ne 'completed'"],
-        [['top'], PER_SOURCE],
-      ])
-      out.push(...normalizeMsTodo(data, String(l.displayName)))
+      let token: string | undefined
+      for (let page = 0; ; page++) {
+        const data = await this.call(OUTLOOK_TODOS, [
+          [['todo_task_list_id', 'task_list_id', 'list_id'], l.id],
+          [['filter'], "status ne 'completed'"],
+          [['top'], 100],
+          [['page_token'], token],
+        ])
+        items.push(...normalizeMsTodo(data, String(l.displayName), String(l.id)))
+        token = findString(data, 'next_page_token')
+        if (!token) break
+        if (page >= MAX_PAGES) {
+          complete = false
+          break
+        }
+      }
     }
-    return byDue(out)
+    return { app: 'mstodo', complete, items: dedupe(items) }
   }
 
-  private async todoistTasks() {
-    return byDue(normalizeTodoist(await this.call(TODOIST_TASKS, [[['limit'], 100]])))
+  private async todoistTasks(): Promise<TaskListing> {
+    const items: ExternalItem[] = []
+    let cursor: string | undefined
+    let complete = true
+    for (let page = 0; ; page++) {
+      const data = await this.call(TODOIST_TASKS, [
+        [['limit'], 200],
+        [['cursor'], cursor],
+      ])
+      items.push(...normalizeTodoist(data))
+      cursor = findString(data, 'next_cursor')
+      if (!cursor) break
+      if (page >= MAX_PAGES) {
+        complete = false
+        break
+      }
+    }
+    return { app: 'todoist', complete, items: dedupe(items) }
   }
 
-  private async googleTasks() {
+  private async googleTasks(): Promise<TaskListing> {
     const data = await this.call(GTASKS_ALL, [
       [['showCompleted', 'show_completed'], false],
       [['showHidden', 'show_hidden'], false],
-      [['max_tasks_total', 'maxResults'], 100],
+      [['max_tasks_total'], GTASKS_MAX],
     ])
-    return byDue(normalizeGoogleTasks(data))
+    const items = normalizeGoogleTasks(data)
+    // The tool says when it stopped early; hitting the cap exactly is treated the same way.
+    const truncated = findObjects(data, (o) => o.truncated === true || o.is_truncated === true).length > 0 || items.length >= GTASKS_MAX
+    return { app: 'googletasks', complete: !truncated, items }
   }
 }
 
-/** Dated tasks first (soonest on top), undated after — so a short list shows what matters. */
-const byDue = (items: ExternalItem[]) => [...items].sort((a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999'))
+const MAX_PAGES = 15
+const GTASKS_MAX = 1000
 
 const dayKeyIn = (d: Date, timeZone: string) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
 
@@ -531,13 +609,10 @@ export function normalizeOutlookMail(data: unknown): (ExternalItem & { flagged?:
   })
 }
 
-export function normalizeMsTodo(data: unknown, list: string): ExternalItem[] {
+export function normalizeMsTodo(data: unknown, list: string, listId?: string): ExternalItem[] {
   return findObjects(data, (o) => typeof o.id === 'string' && typeof o.title === 'string' && typeof o.status === 'string')
     .filter((o) => o.status !== 'completed')
-    .map((o) =>
-      // Its own key space: To Do task ids and Outlook message ids are different things.
-      item('outlook', 'task', `todo-${text(o.id)}`, text(o.title), { appName: 'Microsoft To Do', detail: list, due: dateOnly(rec(o.dueDateTime).dateTime), link: 'https://to-do.office.com/tasks/' }),
-    )
+    .map((o) => item('mstodo', 'task', text(o.id), text(o.title), { appName: 'Microsoft To Do', detail: list, due: dateOnly(rec(o.dueDateTime).dateTime), link: 'https://to-do.office.com/tasks/', ...(listId ? { list: listId } : {}) }))
 }
 
 export function normalizeTodoist(data: unknown): ExternalItem[] {
@@ -557,7 +632,8 @@ export function normalizeGoogleTasks(data: unknown): ExternalItem[] {
       .filter((o) => o.status === 'needsAction' && text(o.title))
       .map((o) =>
         item('googletasks', 'task', text(o.id), text(o.title), {
-          detail: text(o.task_list_title) || text(o.taskListTitle) || text(o.list_title) || undefined,
+          detail: text(o.task_list_title) || text(o.taskListTitle) || text(o.tasklist_title) || text(o.list_title) || undefined,
+          list: text(o.task_list_id) || text(o.taskListId) || text(o.tasklist_id) || text(o.tasklistId) || text(o.list_id) || undefined,
           due: dateOnly(o.due),
           link: text(o.webViewLink) || 'https://tasks.google.com/',
         }),

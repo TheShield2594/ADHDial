@@ -1,5 +1,5 @@
 import { CalendarPlus, Check, Play, Star, Undo2 } from 'lucide-react'
-import { projectColor } from '../../shared/model'
+import { projectColor, sourceName } from '../../shared/model'
 import { useStore, type Task } from '../store'
 import { useUI, go } from '../lib/nav'
 import { useFocus } from '../lib/focus'
@@ -90,6 +90,11 @@ export function TaskRow({
             {task.steps.length > 0 && (
               <span className="chip">
                 <Ring value={stepsDone / task.steps.length} size={14} stroke={2.5} /> {stepsDone}/{task.steps.length} steps
+              </span>
+            )}
+            {task.source?.kind === 'task' && (
+              <span className="chip chip-soft" title={`Kept in sync with ${sourceName(task.source.app)}`}>
+                ⇄ {sourceName(task.source.app)}
               </span>
             )}
             {task.leftOff && !done && <span className="chip chip-soft">📍 left off: {task.leftOff}</span>}
