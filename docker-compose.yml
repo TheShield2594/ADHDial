@@ -1,7 +1,10 @@
 services:
   adhdial:
+    # Prebuilt image from GitHub Releases. To build from source instead, run `docker compose up -d --build`.
+    image: ghcr.io/theshield2594/adhdial:latest
     build: .
     restart: unless-stopped
+    init: true
     ports:
       - "8787:8787"
     env_file: .env
