@@ -1,0 +1,634 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { z } from 'zod'
+import { addDays, ENERGIES, safeTimeZone, STATUSES, suggestTasks, type Data, type Energy, type Op, type Task } from '../shared/model.ts'
+import type { DB } from './db.ts'
+import { uid } from './db.ts'
+import type { ComposioHub } from './composio.ts'
+import { dayRange, fmtTime, zoned } from './time.ts'
+
+const INSTRUCTIONS = `ADHDial is the personal task, project and notes system of someone with ADHD.
+You are helping them run their day. Be warm, brief and concrete. Never shame — no "overdue", say "carried over".
+Good habits:
+- Capture first, organise later: when they mention anything to do, call brain_dump immediately.
+- Keep "today" small: at most 3 Big tasks. If they over-plan, gently suggest moving things to tomorrow.
+- When they're stuck, call break_down_task with 3-6 tiny, physical first steps ("open the doc", not "work on report").
+- When they ask what to do, call suggest_next with their current energy and the time they have before the next calendar event.
+- Turn time into clock times ("done by 3:40") — time blindness is real.
+- Celebrate completions briefly.
+Tasks, projects and notes can be referenced by id or by (part of) their title.`
+
+const ok = (value: unknown) => ({ content: [{ type: 'text' as const, text: typeof value === 'string' ? value : JSON.stringify(value, null, 1) }] })
+const fail = (msg: string) => ({ content: [{ type: 'text' as const, text: msg }], isError: true })
+
+class UserError extends Error {}
+
+/** An MCP server scoped to one ADHDial account (resolved from its personal API token). */
+export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
+  const db = {
+    get data() {
+      return store.load(userId).data
+    },
+    today: () => store.today(userId),
+    apply: (ops: Op[]) => store.apply(userId, ops),
+  }
+  const cal = hub.forUser(userId)
+  const server = new McpServer({ name: 'adhdial', version: '1.0.0' }, { instructions: INSTRUCTIONS })
+
+  const tz = () => safeTimeZone(db.data.settings.timezone)
+  const now = () => Date.now()
+  const apply = (...ops: Op[]) => db.apply(ops).data
+
+  const projectName = (d: Data, id: string | null) => (id ? d.projects.find((p) => p.id === id)?.name ?? null : null)
+  const view = (t: Task, d: Data = db.data) => ({
+    id: t.id,
+    title: t.title,
+    status: t.status,
+    project: projectName(d, t.projectId),
+    energy: t.energy,
+    estimate_minutes: t.estimate,
+    minutes_spent: t.spent || undefined,
+    planned_for: t.plannedFor,
+    big3: t.big || undefined,
+    due: t.due,
+    left_off: t.leftOff || undefined,
+    carried_over_times: t.rolledOver || undefined,
+    steps: t.steps.length ? t.steps.map((s) => `${s.done ? '[x]' : '[ ]'} ${s.text} (${s.id})`) : undefined,
+    notes: t.notes || undefined,
+  })
+
+  function findTask(ref: string): Task {
+    const d = db.data
+    const byId = d.tasks.find((t) => t.id === ref)
+    if (byId) return byId
+    const q = ref.trim().toLowerCase()
+    const exact = d.tasks.filter((t) => t.title.toLowerCase() === q)
+    if (exact.length === 1) return exact[0]
+    const hits = d.tasks.filter((t) => t.title.toLowerCase().includes(q)).sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done'))
+    const open = hits.filter((t) => t.status !== 'done')
+    if (open.length === 1) return open[0]
+    if (hits.length === 1) return hits[0]
+    if (!hits.length) throw new UserError(`No task matches "${ref}". Try list_tasks.`)
+    throw new UserError(`"${ref}" matches several tasks: ${hits.slice(0, 8).map((t) => `${t.title} (${t.id})`).join('; ')}. Use the id.`)
+  }
+
+  function findProjectId(ref: string | undefined, create = false): string | null | undefined {
+    if (ref === undefined) return undefined
+    if (!ref.trim()) return null
+    const d = db.data
+    const q = ref.trim().toLowerCase()
+    const p = d.projects.find((x) => x.id === ref) ?? d.projects.find((x) => x.name.toLowerCase() === q) ?? d.projects.find((x) => x.name.toLowerCase().includes(q))
+    if (p) return p.id
+    if (create) {
+      const id = uid()
+      apply({ type: 'addProject', args: { id, now: now(), project: { name: ref.trim() } } })
+      return id
+    }
+    throw new UserError(`No project called "${ref}". Existing: ${d.projects.map((x) => x.name).join(', ') || 'none'}.`)
+  }
+
+  class NotFound extends UserError {}
+
+  /** Exact id/title, or a single unambiguous partial match — never a guess, since callers may overwrite it. */
+  function findNote(ref: string) {
+    const q = ref.trim().toLowerCase()
+    const notes = db.data.notes
+    const exact = notes.find((x) => x.id === ref) ?? notes.filter((x) => x.title.trim().toLowerCase() === q)[0]
+    if (exact) {
+      const same = notes.filter((x) => x.title.trim().toLowerCase() === q)
+      if (same.length > 1) throw new UserError(`Several notes are titled "${ref}": ${same.map((n) => n.id).join(', ')}. Use the id.`)
+      return exact
+    }
+    const partial = notes.filter((x) => x.title.toLowerCase().includes(q))
+    if (partial.length === 1) return partial[0]
+    if (!partial.length) throw new NotFound(`No note matches "${ref}".`)
+    throw new UserError(`"${ref}" matches several notes: ${partial.slice(0, 8).map((n) => `${n.title || 'Untitled'} (${n.id})`).join('; ')}. Use the exact title or id.`)
+  }
+
+  async function calendarFor(day: string, days = 1) {
+    if (!cal.configured) return { available: false as const, reason: 'Composio not configured' }
+    try {
+      const [a, b] = dayRange(day, tz(), days)
+      const events = await cal.events(a, b, tz())
+      return {
+        available: true as const,
+        events: events.map((e) => ({
+          title: e.title,
+          when: e.allDay ? 'all day' : `${fmtTime(e.start, tz())}–${fmtTime(e.end, tz())}`,
+          start: e.start,
+          end: e.end,
+          location: e.location,
+        })),
+      }
+    } catch (e) {
+      return { available: false as const, reason: (e as Error).message }
+    }
+  }
+
+  /** Wrap a handler so expected problems come back as friendly tool errors, not protocol errors. */
+  const safe =
+    <A,>(fn: (a: A) => unknown | Promise<unknown>) =>
+    async (a: A) => {
+      try {
+        return ok(await fn(a))
+      } catch (e) {
+        return fail(e instanceof UserError ? e.message : `Something went wrong: ${(e as Error).message}`)
+      }
+    }
+
+  const taskRef = z.string().describe('Task id, or (part of) its title')
+  const energy = z.enum(ENERGIES as [string, ...string[]])
+
+  /* ───────────── overview ───────────── */
+
+  server.registerTool(
+    'get_today',
+    {
+      title: 'Today overview',
+      description:
+        "Everything about today: check-in (energy/mood/intention), Big 3, other planned tasks, tasks carried over from earlier days, what's done, focus minutes, today's calendar, and the note they left themselves yesterday. Call this first in most conversations.",
+      annotations: { readOnlyHint: true },
+    },
+    safe(async () => {
+      const d = db.data
+      const today = db.today()
+      const planned = d.tasks.filter((t) => t.plannedFor === today && t.status !== 'done')
+      const doneToday = d.tasks.filter((t) => t.doneAt && new Date(t.doneAt).toLocaleDateString('en-CA', { timeZone: tz() }) === today)
+      const focusMin = d.focusLog.filter((f) => new Date(f.at).toLocaleDateString('en-CA', { timeZone: tz() }) === today).reduce((a, f) => a + f.minutes, 0)
+      const remaining = planned.reduce((a, t) => a + Math.max(0, (t.estimate ?? 0) - t.spent), 0)
+      return {
+        date: today,
+        now: new Date().toLocaleTimeString('en-US', { timeZone: tz(), hour: 'numeric', minute: '2-digit' }),
+        timezone: tz(),
+        name: d.settings.name || undefined,
+        check_in: d.checkIns[today] ?? 'not checked in yet — consider asking how their energy is',
+        note_from_yesterday: d.shutdowns[addDays(today, -1)] || undefined,
+        big3: planned.filter((t) => t.big).map((t) => view(t)),
+        also_today: planned.filter((t) => !t.big).map((t) => view(t)),
+        planned_minutes_remaining: remaining,
+        carried_over: d.tasks.filter((t) => t.plannedFor && t.plannedFor < today && t.status !== 'done').map((t) => view(t)),
+        done_today: doneToday.map((t) => t.title),
+        focus_minutes_today: focusMin,
+        inbox_unsorted: d.tasks.filter((t) => t.status === 'inbox').length,
+        calendar: await calendarFor(today),
+      }
+    }),
+  )
+
+  server.registerTool(
+    'suggest_next',
+    {
+      title: 'Suggest what to do next',
+      description:
+        "Pick the best next task(s) for right now, to beat decision paralysis. Ranks today's Big 3, in-progress work, energy match, deadlines, and fit within the time available. Returns the top 3 with their first unfinished step.",
+      inputSchema: {
+        energy: energy.optional().describe("Current energy. Defaults to today's check-in."),
+        minutes_available: z.number().int().positive().optional().describe('Minutes until the next commitment, if known'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    safe(({ energy: e, minutes_available }) => {
+      const today = db.today()
+      const en = (e ?? db.data.checkIns[today]?.energy ?? null) as Task['energy']
+      const list = suggestTasks(db.data, today, en, minutes_available).slice(0, 3)
+      if (!list.length) return 'Nothing is ready to do. Maybe sort the brain dump, or enjoy the break.'
+      return list.map((t) => ({ ...view(t), first_step: t.steps.find((s) => !s.done)?.text }))
+    }),
+  )
+
+  /* ───────────── tasks ───────────── */
+
+  server.registerTool(
+    'list_tasks',
+    {
+      title: 'List tasks',
+      description: 'List or search tasks. By default returns open tasks (not done), newest first.',
+      inputSchema: {
+        status: z.enum(STATUSES as [string, ...string[]]).optional().describe('inbox = unsorted brain dump, next, doing, done, someday'),
+        project: z.string().optional().describe('Project name or id'),
+        query: z.string().optional().describe('Text to search in titles and notes'),
+        planned_for: z.string().optional().describe('YYYY-MM-DD'),
+        limit: z.number().int().min(1).max(200).default(50),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    safe(({ status, project, query, planned_for, limit }) => {
+      const pid = project ? findProjectId(project) : undefined
+      const q = query?.toLowerCase()
+      const list = db.data.tasks
+        .filter((t) => (status ? t.status === status : t.status !== 'done'))
+        .filter((t) => pid === undefined || t.projectId === pid)
+        .filter((t) => !planned_for || t.plannedFor === planned_for)
+        .filter((t) => !q || t.title.toLowerCase().includes(q) || t.notes.toLowerCase().includes(q))
+        .slice(0, limit)
+      return { count: list.length, tasks: list.map((t) => view(t)) }
+    }),
+  )
+
+  server.registerTool(
+    'get_task',
+    { title: 'Get a task', description: 'Full details of one task.', inputSchema: { task: taskRef }, annotations: { readOnlyHint: true } },
+    safe(({ task }) => view(findTask(task))),
+  )
+
+  server.registerTool(
+    'brain_dump',
+    {
+      title: 'Brain dump',
+      description:
+        'Capture one or more thoughts/to-dos into the unsorted inbox with zero friction. Use this whenever the person mentions something they need to do, remember, or might do. Sorting happens later.',
+      inputSchema: { items: z.array(z.string().min(1)).min(1).describe('One thought per item') },
+    },
+    safe(({ items }) => {
+      const t = now()
+      apply(...items.map((title, i) => ({ type: 'addTask' as const, args: { id: uid(), now: t + i, draft: { title: title.trim(), status: 'inbox' as const } } })))
+      return `Caught ${items.length} item${items.length > 1 ? 's' : ''} in the Brain Dump.`
+    }),
+  )
+
+  server.registerTool(
+    'add_task',
+    {
+      title: 'Add a task',
+      description: 'Create a fully specified task (use brain_dump for quick capture).',
+      inputSchema: {
+        title: z.string().min(1),
+        notes: z.string().optional(),
+        project: z.string().optional().describe('Project name or id; a new project is created if the name is unknown'),
+        energy: energy.optional().describe('Energy the task needs'),
+        estimate_minutes: z.number().int().positive().optional(),
+        today: z.boolean().optional().describe('Plan it for today'),
+        big3: z.boolean().optional().describe("Make it one of today's Big 3 (implies today)"),
+        due: z.string().optional().describe('Real deadline, YYYY-MM-DD'),
+        steps: z.array(z.string()).optional().describe('Tiny concrete steps'),
+        status: z.enum(['next', 'doing', 'someday', 'inbox']).default('next'),
+      },
+    },
+    safe((a) => {
+      const id = uid()
+      const draft = {
+        title: a.title,
+        notes: a.notes ?? '',
+        status: a.status,
+        projectId: findProjectId(a.project, true) ?? null,
+        energy: (a.energy ?? null) as Task['energy'],
+        estimate: a.estimate_minutes ?? null,
+        due: a.due ?? null,
+        steps: (a.steps ?? []).map((text) => ({ id: uid(), text, done: false })),
+      }
+      const ops: Op[] = [{ type: 'addTask', args: { id, now: now(), draft } }]
+      if (a.today || a.big3) ops.push({ type: 'planForToday', args: { id, today: db.today(), big: !!a.big3 } })
+      const d = apply(...ops)
+      const t = d.tasks.find((x) => x.id === id)!
+      return { created: view(t, d), note: a.big3 && !t.big ? 'Big 3 is already full, so it was added to today as a regular task.' : undefined }
+    }),
+  )
+
+  server.registerTool(
+    'update_task',
+    {
+      title: 'Update a task',
+      description: 'Change any field of a task. Only the fields you pass are changed.',
+      inputSchema: {
+        task: taskRef,
+        title: z.string().optional(),
+        notes: z.string().optional(),
+        status: z.enum(STATUSES as [string, ...string[]]).optional(),
+        project: z.string().optional().describe('Project name/id, or empty string to remove'),
+        energy: energy.nullable().optional(),
+        estimate_minutes: z.number().int().positive().nullable().optional(),
+        due: z.string().nullable().optional(),
+        left_off: z.string().optional().describe('"Where I left off" breadcrumb'),
+      },
+    },
+    safe((a) => {
+      const t = findTask(a.task)
+      const patch: Partial<Task> = {}
+      if (a.title !== undefined) patch.title = a.title
+      if (a.notes !== undefined) patch.notes = a.notes
+      if (a.status !== undefined) patch.status = a.status as Task['status']
+      if (a.project !== undefined) patch.projectId = findProjectId(a.project, true) ?? null
+      if (a.energy !== undefined) patch.energy = a.energy as Task['energy']
+      if (a.estimate_minutes !== undefined) patch.estimate = a.estimate_minutes
+      if (a.due !== undefined) patch.due = a.due
+      if (a.left_off !== undefined) patch.leftOff = a.left_off
+      const ops: Op[] = []
+      const wantDone = patch.status === 'done'
+      if (wantDone) delete patch.status
+      // Reopening a finished task clears its completion before the new status is applied.
+      if (patch.status && t.status === 'done') ops.push({ type: 'reopenTask', args: { id: t.id } })
+      if (Object.keys(patch).length) ops.push({ type: 'updateTask', args: { id: t.id, patch } })
+      if (wantDone) ops.push({ type: 'completeTask', args: { id: t.id, now: now() } })
+      const d = ops.length ? apply(...ops) : db.data
+      return view(d.tasks.find((x) => x.id === t.id)!, d)
+    }),
+  )
+
+  server.registerTool(
+    'complete_task',
+    { title: 'Complete a task', description: 'Mark a task done (all its steps too). Celebrate it!', inputSchema: { task: taskRef } },
+    safe(({ task }) => {
+      const t = findTask(task)
+      apply({ type: 'completeTask', args: { id: t.id, now: now() } })
+      const today = db.today()
+      const n = db.data.tasks.filter((x) => x.doneAt && new Date(x.doneAt).toLocaleDateString('en-CA', { timeZone: tz() }) === today).length
+      return `Done: "${t.title}". That's ${n} win${n === 1 ? '' : 's'} today.`
+    }),
+  )
+
+  server.registerTool(
+    'delete_task',
+    { title: 'Delete a task', description: 'Permanently delete a task ("let it go").', inputSchema: { task: taskRef }, annotations: { destructiveHint: true } },
+    safe(({ task }) => {
+      const t = findTask(task)
+      apply({ type: 'deleteTask', args: { id: t.id } })
+      return `Let go of "${t.title}".`
+    }),
+  )
+
+  server.registerTool(
+    'plan_today',
+    {
+      title: 'Plan for today',
+      description: "Put a task on today's list, optionally as one of the Big 3. Moves it out of the inbox if needed.",
+      inputSchema: { task: taskRef, big3: z.boolean().default(false) },
+    },
+    safe(({ task, big3 }) => {
+      const t = findTask(task)
+      const d = apply({ type: 'planForToday', args: { id: t.id, today: db.today(), big: big3 } })
+      const after = d.tasks.find((x) => x.id === t.id)!
+      return big3 && !after.big ? `Added to today. Big 3 is full (${d.settings.bigLimit}) — demote one first if this matters more.` : `"${t.title}" is on today${after.big ? ' as a Big 3' : ''}.`
+    }),
+  )
+
+  server.registerTool(
+    'reschedule',
+    {
+      title: 'Move a task off today',
+      description: 'Move a task to tomorrow (no guilt), or remove its date entirely.',
+      inputSchema: { task: taskRef, to: z.enum(['tomorrow', 'unscheduled']).default('tomorrow') },
+    },
+    safe(({ task, to }) => {
+      const t = findTask(task)
+      apply(to === 'tomorrow' ? { type: 'rollOver', args: { id: t.id, today: db.today() } } : { type: 'unplan', args: { id: t.id } })
+      return `"${t.title}" ${to === 'tomorrow' ? 'moved to tomorrow' : 'is no longer scheduled'}.`
+    }),
+  )
+
+  server.registerTool(
+    'break_down_task',
+    {
+      title: 'Break a task into tiny steps',
+      description:
+        'Add small, concrete, physical steps to a task. Great when someone is stuck or procrastinating. The first step should be almost embarrassingly small (e.g. "open the spreadsheet").',
+      inputSchema: { task: taskRef, steps: z.array(z.string().min(1)).min(1).max(12), replace: z.boolean().default(false).describe('Remove existing steps first') },
+    },
+    safe(({ task, steps, replace }) => {
+      const t = findTask(task)
+      const ops: Op[] = []
+      if (replace) t.steps.forEach((s) => ops.push({ type: 'removeStep', args: { taskId: t.id, stepId: s.id } }))
+      steps.forEach((text) => ops.push({ type: 'addStep', args: { taskId: t.id, id: uid(), text } }))
+      const d = apply(...ops)
+      return view(d.tasks.find((x) => x.id === t.id)!, d)
+    }),
+  )
+
+  server.registerTool(
+    'toggle_step',
+    {
+      title: 'Tick a step',
+      description: 'Check or uncheck one step of a task.',
+      inputSchema: { task: taskRef, step: z.string().describe('Step id or (part of) its text') },
+    },
+    safe(({ task, step }) => {
+      const t = findTask(task)
+      const q = step.toLowerCase()
+      const s = t.steps.find((x) => x.id === step) ?? t.steps.find((x) => x.text.toLowerCase().includes(q))
+      if (!s) throw new UserError(`No step matching "${step}" on "${t.title}".`)
+      apply({ type: 'toggleStep', args: { taskId: t.id, stepId: s.id } })
+      return `${s.done ? 'Unchecked' : 'Checked'}: ${s.text}`
+    }),
+  )
+
+  /* ───────────── check-in & wins ───────────── */
+
+  server.registerTool(
+    'log_check_in',
+    {
+      title: 'Daily check-in',
+      description: "Record today's energy (low/medium/high), mood 1-5, and an optional one-line intention.",
+      inputSchema: { energy, mood: z.number().int().min(1).max(5).default(3), intention: z.string().default('') },
+    },
+    safe(({ energy: e, mood, intention }) => {
+      apply({ type: 'checkIn', args: { day: db.today(), checkIn: { energy: e as Energy, mood: mood as 1 | 2 | 3 | 4 | 5, intention } } })
+      return 'Checked in.'
+    }),
+  )
+
+  server.registerTool(
+    'get_wins',
+    {
+      title: 'Wins',
+      description: 'What got done recently, focus time, and how their time estimates compare to reality. Use it to encourage, never to judge.',
+      inputSchema: { days: z.number().int().min(1).max(90).default(7) },
+      annotations: { readOnlyHint: true },
+    },
+    safe(({ days }) => {
+      const since = Date.now() - days * 86_400_000
+      const d = db.data
+      const done = d.tasks.filter((t) => t.doneAt && t.doneAt >= since).sort((a, b) => b.doneAt! - a.doneAt!)
+      const cal = d.tasks.filter((t) => t.doneAt && t.estimate && t.spent > 0)
+      return {
+        days,
+        done_count: done.length,
+        done: done.map((t) => ({ title: t.title, on: new Date(t.doneAt!).toLocaleDateString('en-CA', { timeZone: tz() }) })),
+        focus_minutes: d.focusLog.filter((f) => f.at >= since).reduce((a, f) => a + f.minutes, 0),
+        estimate_multiplier: cal.length >= 3 ? +(cal.reduce((a, t) => a + t.spent / t.estimate!, 0) / cal.length).toFixed(2) : null,
+      }
+    }),
+  )
+
+  /* ───────────── projects ───────────── */
+
+  server.registerTool(
+    'list_projects',
+    { title: 'List projects', description: 'All active projects with progress and their "why".', annotations: { readOnlyHint: true } },
+    safe(() =>
+      db.data.projects
+        .filter((p) => !p.archived)
+        .map((p) => {
+          const ts = db.data.tasks.filter((t) => t.projectId === p.id)
+          return {
+            id: p.id,
+            name: `${p.emoji} ${p.name}`,
+            why: p.why || undefined,
+            open: ts.filter((t) => t.status !== 'done').length,
+            doing: ts.filter((t) => t.status === 'doing').map((t) => t.title),
+            done: ts.filter((t) => t.status === 'done').length,
+          }
+        }),
+    ),
+  )
+
+  server.registerTool(
+    'create_project',
+    {
+      title: 'Create a project',
+      description: 'Create a project. Always try to capture *why* it matters — it helps on low-motivation days.',
+      inputSchema: { name: z.string().min(1), emoji: z.string().optional(), why: z.string().optional() },
+    },
+    safe(({ name, emoji, why }) => {
+      const id = uid()
+      apply({ type: 'addProject', args: { id, now: now(), project: { name, ...(emoji ? { emoji } : {}), why: why ?? '' } } })
+      return { id, name }
+    }),
+  )
+
+  /* ───────────── notes ───────────── */
+
+  server.registerTool(
+    'search_notes',
+    {
+      title: 'Search notes',
+      description: 'Search the second-brain notes by text and/or #tag. Returns titles and a snippet.',
+      inputSchema: { query: z.string().optional(), tag: z.string().optional().describe('Without the #') },
+      annotations: { readOnlyHint: true },
+    },
+    safe(({ query, tag }) => {
+      const q = query?.toLowerCase()
+      const tg = tag?.toLowerCase().replace(/^#/, '')
+      return db.data.notes
+        .filter((n) => !q || n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q))
+        .filter((n) => !tg || n.body.toLowerCase().includes(`#${tg}`))
+        .slice(0, 30)
+        .map((n) => ({ id: n.id, title: n.title || 'Untitled', snippet: n.body.slice(0, 160), updated: new Date(n.updatedAt).toISOString() }))
+    }),
+  )
+
+  server.registerTool(
+    'read_note',
+    { title: 'Read a note', description: 'Full text of a note (by id or title).', inputSchema: { note: z.string() }, annotations: { readOnlyHint: true } },
+    safe(({ note }) => {
+      const n = findNote(note)
+      return { id: n.id, title: n.title, body: n.body }
+    }),
+  )
+
+  server.registerTool(
+    'write_note',
+    {
+      title: 'Write a note',
+      description:
+        'Create a note, or append to / replace an existing one (matched by title). Markdown-lite: # headings, - bullets, - [ ] checkboxes, [[Other note]] links, #tags.',
+      inputSchema: { title: z.string().min(1), body: z.string(), mode: z.enum(['create', 'append', 'replace']).default('append') },
+    },
+    safe(({ title, body, mode }) => {
+      let existing
+      try {
+        existing = mode === 'create' ? undefined : findNote(title)
+      } catch (e) {
+        if (!(e instanceof NotFound)) throw e // ambiguous: ask, don't create a duplicate or overwrite
+        existing = undefined
+      }
+      if (!existing) {
+        const id = uid()
+        apply({ type: 'addNote', args: { id, now: now(), note: { title, body } } })
+        return `Created note "${title}".`
+      }
+      const next = mode === 'replace' ? body : `${existing.body.replace(/\s+$/, '')}\n\n${body}`
+      apply({ type: 'updateNote', args: { id: existing.id, now: now(), patch: { body: next } } })
+      return `${mode === 'replace' ? 'Replaced' : 'Appended to'} "${existing.title}".`
+    }),
+  )
+
+  /* ───────────── calendar (Composio) ───────────── */
+
+  server.registerTool(
+    'calendar_events',
+    {
+      title: 'Calendar events',
+      description: "Events from their Google Calendar (via Composio) for a day or range. Use to find real free time before suggesting work.",
+      inputSchema: { date: z.string().optional().describe('YYYY-MM-DD, default today'), days: z.number().int().min(1).max(14).default(1) },
+      annotations: { readOnlyHint: true },
+    },
+    safe(async ({ date, days }) => calendarFor(date ?? db.today(), days)),
+  )
+
+  server.registerTool(
+    'schedule_time_block',
+    {
+      title: 'Block time for a task',
+      description:
+        "Timebox a task: create a Google Calendar event for it (via Composio). Uses the task's estimate unless minutes is given. Also plans the task for that day.",
+      inputSchema: {
+        task: taskRef,
+        start: z.string().describe('"HH:MM" today (their timezone), or "YYYY-MM-DD HH:MM", or a full ISO timestamp'),
+        minutes: z.number().int().min(5).max(480).optional(),
+      },
+    },
+    safe(async ({ task, start, minutes }) => {
+      const t = findTask(task)
+      let at: Date
+      const validTime = (hm: string) => {
+        const [h, m] = hm.split(':').map(Number)
+        if (!(h >= 0 && h <= 23 && m >= 0 && m <= 59)) throw new UserError(`"${hm}" isn't a valid time.`)
+      }
+      const validDate = (ymd: string) => {
+        const [y, mo, d] = ymd.split('-').map(Number)
+        const dt = new Date(Date.UTC(y, mo - 1, d))
+        if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) throw new UserError(`"${ymd}" isn't a real date.`)
+      }
+      if (/^\d{1,2}:\d{2}$/.test(start)) {
+        validTime(start)
+        at = zoned(db.today(), start, tz())
+      } else if (/^\d{4}-\d{2}-\d{2}[ T]\d{1,2}:\d{2}$/.test(start)) {
+        validDate(start.slice(0, 10))
+        validTime(start.slice(11))
+        at = zoned(start.slice(0, 10), start.slice(11), tz())
+      } else at = new Date(start)
+      if (isNaN(at.getTime())) throw new UserError(`Couldn't understand start time "${start}".`)
+      if (!cal.configured) throw new UserError('Calendar is not connected (Composio not configured on the server).')
+      const mins = minutes ?? Math.max(15, (t.estimate ?? 30) - t.spent)
+      await cal.createEvent({ title: `🎯 ${t.title}`, start: at, minutes: mins, description: 'Time block from ADHDial', timezone: tz() })
+      const day = at.toLocaleDateString('en-CA', { timeZone: tz() })
+      // Same planning op as "today", aimed at the block's day, so the Big 3 limit applies to that day.
+      apply({ type: 'planForToday', args: { id: t.id, today: day, big: t.big } })
+      return `Blocked ${mins} min for "${t.title}" at ${fmtTime(at.toISOString(), tz())} on ${day}.`
+    }),
+  )
+
+  /* ───────────── prompts ───────────── */
+
+  server.registerPrompt(
+    'plan_my_day',
+    { title: 'Plan my day', description: 'A gentle, ADHD-friendly morning planning conversation.' },
+    () => ({
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: `Help me plan today with ADHDial. Call get_today first. If I haven't checked in, ask my energy (low/medium/high) and log it. Look at my calendar for real free time. Help me pick at most 3 Big tasks that fit my energy and time, break the first one into tiny steps, and tell me what to start with and when I'll be done (as a clock time). Keep it short and kind.`,
+          },
+        },
+      ],
+    }),
+  )
+
+  server.registerPrompt(
+    'wind_down',
+    { title: 'Wind down', description: 'End-of-day shutdown ritual.' },
+    () => ({
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: `Walk me through my ADHDial wind-down. Call get_today. Celebrate what I finished. For each unfinished task on today, ask: tomorrow, unscheduled, or let it go? For anything in progress, ask where I left off and save it with update_task left_off. Brain-dump anything still on my mind. Keep it under 5 minutes.`,
+          },
+        },
+      ],
+    }),
+  )
+
+  return server
+}

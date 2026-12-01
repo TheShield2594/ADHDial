@@ -1,0 +1,187 @@
+import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
+import {
+  applyOp,
+  dayKey,
+  emptyData,
+  normalize,
+  seedData,
+  type CheckIn,
+  type Data,
+  type Draft,
+  type Note,
+  type Op,
+  type Project,
+  type Settings,
+  type Task,
+} from '../shared/model'
+import { uid } from './lib/util'
+
+export type { CheckIn, Draft, Energy, FocusLog, Note, Project, Settings, Status, Step, Task } from '../shared/model'
+
+export type SyncStatus = 'local' | 'connecting' | 'synced' | 'saving' | 'offline' | 'signedout'
+
+export interface Account {
+  id: string
+  email: string
+  name: string
+  role: 'admin' | 'member'
+  createdAt: number
+}
+
+interface Actions {
+  addTask: (d: Draft) => string
+  updateTask: (id: string, patch: Partial<Task>) => void
+  deleteTask: (id: string) => void
+  completeTask: (id: string) => void
+  reopenTask: (id: string) => void
+  toggleStep: (taskId: string, stepId: string) => void
+  addStep: (taskId: string, text: string) => void
+  removeStep: (taskId: string, stepId: string) => void
+  planForToday: (id: string, big?: boolean) => void
+  unplan: (id: string) => void
+  rollOver: (id: string) => void
+
+  addProject: (p: Partial<Project> & { name: string }) => string
+  updateProject: (id: string, patch: Partial<Project>) => void
+  deleteProject: (id: string) => void
+
+  addNote: (n?: Partial<Note>) => string
+  updateNote: (id: string, patch: Partial<Note>) => void
+  deleteNote: (id: string) => void
+
+  checkIn: (c: CheckIn) => void
+  /** `blockId` identifies the focus block, so logging it twice (retry, two tabs) counts once. */
+  logFocus: (taskId: string | null, minutes: number, blockId?: string) => void
+  saveShutdown: (text: string) => void
+  updateSettings: (s: Partial<Settings>) => void
+  finishOnboarding: (name: string) => void
+  importAll: (data: unknown) => boolean
+}
+
+interface State extends Data, Actions {
+  syncStatus: SyncStatus
+  /** Ops applied locally but not yet confirmed by the server */
+  pending: Op[]
+  /** Server version our data is based on */
+  version: number
+  /** Signed-in account (null in local-only mode) */
+  account: Account | null
+}
+
+/** Hook the sync engine installs to hear about every local op. */
+let onOp: ((op: Op) => void) | null = null
+export const setOpListener = (fn: ((op: Op) => void) | null) => {
+  onOp = fn
+}
+
+const pickData = (s: Data): Data => ({
+  tasks: s.tasks,
+  projects: s.projects,
+  notes: s.notes,
+  checkIns: s.checkIns,
+  focusLog: s.focusLog,
+  shutdowns: s.shutdowns,
+  settings: s.settings,
+  onboarded: s.onboarded,
+})
+
+export const useStore = create<State>()(
+  persist(
+    (set) => {
+      const dispatch = (op: Op) => {
+        set((s) => ({ ...applyOp(pickData(s), op), pending: onOp ? [...s.pending, op] : s.pending }))
+        onOp?.(op)
+      }
+      const now = () => Date.now()
+      const today = () => dayKey()
+      return {
+        ...seedData(dayKey(), uid),
+        settings: { ...emptyData().settings, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+        syncStatus: 'local',
+        pending: [],
+        version: 0,
+        account: null,
+
+        addTask: (draft) => {
+          const id = uid()
+          dispatch({ type: 'addTask', args: { id, now: now(), draft } })
+          return id
+        },
+        updateTask: (id, patch) => dispatch({ type: 'updateTask', args: { id, patch } }),
+        deleteTask: (id) => dispatch({ type: 'deleteTask', args: { id } }),
+        completeTask: (id) => dispatch({ type: 'completeTask', args: { id, now: now() } }),
+        reopenTask: (id) => dispatch({ type: 'reopenTask', args: { id } }),
+        toggleStep: (taskId, stepId) => dispatch({ type: 'toggleStep', args: { taskId, stepId } }),
+        addStep: (taskId, text) => dispatch({ type: 'addStep', args: { taskId, id: uid(), text } }),
+        removeStep: (taskId, stepId) => dispatch({ type: 'removeStep', args: { taskId, stepId } }),
+        planForToday: (id, big = false) => dispatch({ type: 'planForToday', args: { id, today: today(), big } }),
+        unplan: (id) => dispatch({ type: 'unplan', args: { id } }),
+        rollOver: (id) => dispatch({ type: 'rollOver', args: { id, today: today() } }),
+
+        addProject: (project) => {
+          const id = uid()
+          dispatch({ type: 'addProject', args: { id, now: now(), project } })
+          return id
+        },
+        updateProject: (id, patch) => dispatch({ type: 'updateProject', args: { id, patch } }),
+        deleteProject: (id) => dispatch({ type: 'deleteProject', args: { id } }),
+
+        addNote: (note = {}) => {
+          const id = uid()
+          dispatch({ type: 'addNote', args: { id, now: now(), note } })
+          return id
+        },
+        updateNote: (id, patch) => dispatch({ type: 'updateNote', args: { id, now: now(), patch } }),
+        deleteNote: (id) => dispatch({ type: 'deleteNote', args: { id } }),
+
+        checkIn: (checkIn) => dispatch({ type: 'checkIn', args: { day: today(), checkIn } }),
+        logFocus: (taskId, minutes, blockId) => dispatch({ type: 'logFocus', args: { id: blockId ?? uid(), taskId, minutes, now: now() } }),
+        saveShutdown: (text) => dispatch({ type: 'saveShutdown', args: { day: today(), text } }),
+        updateSettings: (patch) => dispatch({ type: 'updateSettings', args: { patch } }),
+        finishOnboarding: (name) => dispatch({ type: 'finishOnboarding', args: { name } }),
+        importAll: (data) => {
+          try {
+            dispatch({ type: 'importAll', args: { data: normalize(data) } })
+            return true
+          } catch {
+            return false
+          }
+        },
+      }
+    },
+    {
+      name: 'adhdial-v1',
+      version: 3,
+      partialize: (s) => ({ ...pickData(s), pending: s.pending, version: s.version, account: s.account }),
+      migrate: (persisted) => {
+        // v1 had no timezone / pending / version — normalize fills the gaps
+        const p = persisted as Partial<State>
+        try {
+          return { ...normalize(p), pending: p.pending ?? [], version: p.version ?? 0, account: p.account ?? null } as unknown as State
+        } catch {
+          return p as State
+        }
+      },
+    },
+  ),
+)
+
+export const getData = (): Data => pickData(useStore.getState())
+
+/** Replace data with the server's copy, re-applying anything still in flight on top. */
+export function rebase(server: Data, version: number, stillPending: Op[]) {
+  let d = server
+  const kept: Op[] = []
+  for (const op of stillPending) {
+    try {
+      d = applyOp(d, op)
+      kept.push(op)
+    } catch {
+      /* op no longer applies — drop it so it can't poison the next batch */
+    }
+  }
+  useStore.setState({ ...d, version, pending: kept })
+}
+
+export const exportState = () => ({ app: 'ADHDial', version: 2, exportedAt: new Date().toISOString(), ...getData() })

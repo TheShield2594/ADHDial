@@ -1,1 +1,106 @@
 # ADHDial
+
+**Dial in.** ADHDial is a calm task, project and second-brain app built for ADHD minds. It helps you catch every thought, choose the one thing that matters, and actually start it.
+
+It's a self-hosted, multi-user app with no ads or tracking. Each person signs in to their own account, and their data is stored in a database on your server. It syncs across phone and computer, and an **MCP endpoint** lets an AI assistant such as Grok see your day and help run it. **Composio** adds Google Calendar and other apps. The app installs on a phone or desktop (PWA). If no server is running, it still works entirely in the browser.
+
+## What's inside
+
+| | |
+|---|---|
+| **Today** | A daily energy and mood check-in, a **Big 3** for the day, *Pick for me*, the total planned time as a real finish time, a gentle overload warning, and a note from yesterday-you. |
+| **Brain Dump** | ⌘K / Ctrl+K from anywhere. Paste a messy list and each line becomes an item. Sort later, one item at a time: Today · Up next · Someday · It's a note · Let it go. |
+| **Focus** | A visual time dial, tiny-step checklist, 2-minute wrap-up chime, thought parking lot, brown noise, focus buddy, and a "where I left off" breadcrumb. The timer keeps running on every page. |
+| **Projects** | A kanban board per project (Ideas → Up next → Doing → Done) with a *Doing* limit and a "Why this matters" banner. |
+| **Notes** | Your second brain: lightweight markdown, `[[wiki links]]`, backlinks, `#tags`, checklists and search. |
+| **Wins** | What you did, how long you focused, and your personal time-estimate multiplier. No streaks to break. |
+| **Wind Down** | An end-of-day shutdown ritual that closes open loops and leaves a note for tomorrow. |
+| **Settings** | Light, dark or auto theme, **Calm mode**, timer defaults, limits, and JSON backup and restore. |
+
+The reasoning and evidence behind each feature (including where the evidence is weak) are in **[RESEARCH.md](./RESEARCH.md)**.
+
+## Run it
+
+**Option 1: Docker (recommended for everyday use).** You need Node 22.22+ or Docker.
+
+```bash
+cp .env.example .env        # set PUBLIC_URL; optionally COMPOSIO_API_KEY
+docker compose up -d        # → http://localhost:8787
+docker compose logs         # shows the first-run setup code
+```
+
+**Option 2: plain Node**
+
+```bash
+npm install
+npm run build
+npm start                   # reads .env, → http://localhost:8787, prints the setup code
+```
+
+**First run:** open the app and create the admin account using the **setup code** printed in the server log. Requiring the code means a stranger who finds the URL first can't claim the server. Then go to **Settings → People → Invite someone** and send her the link.
+
+**Development** uses two terminals: `npm run dev:server` (API + MCP on :8787, localhost only) and `npm run dev` (app on :5173, which proxies to the server).
+
+To reach it from a phone and from Grok, the server needs a public HTTPS address. Put it behind something like Cloudflare Tunnel, Tailscale Funnel, Caddy, or a small VPS or Fly.io/Railway app. On the phone, open that address and choose **Add to Home Screen**.
+
+If the reverse proxy isn't on the same machine (for example, it reaches Docker over a bridge network), set `TRUST_PROXY` to the proxy's address so login rate limiting sees real client IPs.
+
+## Accounts & data
+
+- **Storage:** a SQLite database at `data/adhdial.db`, using the SQLite built into Node, so there's nothing extra to install. Tasks, projects, notes, check-ins, focus sessions and wind-down notes each have their own table, and every row is scoped to its owner.
+- **Backups:** copy `data/` (for example `sqlite3 data/adhdial.db ".backup backup.db"`), or use **Settings → Export backup** per person.
+- **Sign-in:** email and password. Passwords are hashed with scrypt. Sessions are HttpOnly, SameSite cookies that last 30 days and are extended while in use. Login attempts are rate-limited, and cross-site writes are blocked.
+- **Who can join:** invite-only by default (**Settings → People**). Set `ALLOW_SIGNUP=true` for open sign-up.
+- **Forgot password:** an admin creates a one-time reset link that's valid for 24 hours. There's no email server to configure.
+- **Privacy between accounts:** admins manage accounts but can't see anyone else's tasks or notes.
+- **Upgrading from the first version:** the old `data/adhdial.json` is imported into the admin account automatically.
+
+## Connect Grok (MCP)
+
+ADHDial serves a remote MCP server (Streamable HTTP, stateless) at **`https://<your-host>/mcp`**. In Grok (or any MCP client, such as Claude, ChatGPT or Cursor), add a remote MCP server with:
+
+- **URL:** `https://<your-host>/mcp`
+- **Auth header:** `Authorization: Bearer <your personal key>`
+
+Each person creates their own key under **Settings → Connections → Create key**. A key only sees that person's data, and keys can be revoked at any time. For clients that only accept a URL, `https://<your-host>/mcp?key=<key>` also works, but it's less private because URLs end up in logs.
+
+For the xAI API (Remote MCP tools), use:
+
+```json
+{ "type": "mcp", "server_url": "https://<your-host>/mcp", "server_label": "adhdial", "authorization": "<your personal key>" }
+```
+
+**Tools:**
+
+| Area | Tools |
+|---|---|
+| Overview | `get_today` (check-in, Big 3, carried-over tasks, done, focus time, calendar, yesterday's note), `suggest_next` (beats decision paralysis using energy and free time), `get_wins` |
+| Tasks | `brain_dump`, `add_task`, `update_task`, `complete_task`, `delete_task`, `list_tasks`, `get_task`, `plan_today`, `reschedule`, `break_down_task`, `toggle_step`, `log_check_in` |
+| Projects & notes | `list_projects`, `create_project`, `search_notes`, `read_note`, `write_note` |
+| Calendar | `calendar_events`, `schedule_time_block` (puts a task on Google Calendar) |
+
+There are also two prompts: `plan_my_day` and `wind_down`. The server sends instructions telling the assistant to be brief and shame-free, capture before organizing, keep today to 3 Big tasks, break tasks into tiny physical steps, and talk in clock times. Tasks, projects and notes can be referred to by title, so "mark the dentist thing done" works.
+
+## Connect Google Calendar (Composio)
+
+1. Get an API key at [dashboard.composio.dev](https://dashboard.composio.dev) and set `COMPOSIO_API_KEY` in `.env`, then restart.
+2. Each person goes to **Settings → Connections → Connect Google Calendar** and signs in with Google once. Every account connects its own calendar, and Composio holds the Google tokens, not ADHDial.
+3. Today then shows **"Next: Standup at 10:00 · in 25 min"** and a calendar card, task drawers get **Block time**, and Grok gets `calendar_events` and `schedule_time_block`.
+
+**Settings → Connections → Composio MCP for Grok** also gives you Composio's hosted MCP URL. Add it to Grok as a second server and Grok can use Gmail, Slack, Notion and Composio's other 1000+ apps alongside ADHDial.
+
+## How sync works
+
+Every change, from the app or from Grok, is a small named operation such as `completeTask`. The browser and the server run the same functions on it (`shared/model.ts`). The browser applies a change instantly and sends it to the server. The server's copy is the source of truth, and edits made in Grok appear in the app within about 10 seconds, or immediately when you switch back to the tab. Edits made offline are queued and sent when you reconnect.
+
+## Stack
+
+React 19, TypeScript, Vite, Zustand, lucide icons and vite-plugin-pwa on the front end. Node 22 + Express 5, SQLite (`node:sqlite`), the official MCP TypeScript SDK and `@composio/core` on the server.
+
+## Brand
+
+- **Name:** ADHD + *dial*, as in tuning in and turning the noise down.
+- **Mark:** a dial ring, ¾ filled in sage, on a soft-blue tile.
+- **Colour:** calm by default. Soft blue, sage green and muted neutrals, with no pure black or white and no saturated brights. Five colours carry meaning: blue = focus and actions, green = done, amber = heads-up, red = urgent only, lavender = high effort. There are three schemes (Ocean, Sand, Lavender), each with light and dark versions. See [RESEARCH.md](./RESEARCH.md#colour) and [CLAUDE.md](./CLAUDE.md).
+- **Type:** Bricolage Grotesque for headings and Atkinson Hyperlegible for everything you read.
+- **Voice:** warm, short and shame-free. "Let it go" is a valid option.
