@@ -127,7 +127,10 @@ function Board({ project }: { project: Project }) {
               onDragLeave={() => setOver(null)}
               onDrop={() => {
                 if (drag) {
-                  if (c.status === 'done') useStore.getState().completeTask(drag)
+                  const was = allTasks.find((t) => t.id === drag)?.status
+                  if (c.status === 'done') {
+                    if (was !== 'done') useStore.getState().completeTask(drag) // don't re-stamp an already-done task
+                  }
                   else updateTask(drag, { status: c.status, doneAt: null })
                 }
                 setDrag(null)

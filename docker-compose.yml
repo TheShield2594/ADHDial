@@ -5,5 +5,10 @@ services:
     ports:
       - "8787:8787"
     env_file: .env
+    environment:
+      # Fixed inside the container regardless of .env, so the port mapping and the
+      # persistent /data volume always line up.
+      PORT: "8787"
+      DATA_DIR: /data
     volumes:
       - ./data:/data

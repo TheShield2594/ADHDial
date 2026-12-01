@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { addDays, ENERGIES, STATUSES, suggestTasks, type Data, type Energy, type Op, type Task } from '../shared/model.ts'
+import { addDays, ENERGIES, safeTimeZone, STATUSES, suggestTasks, type Data, type Energy, type Op, type Task } from '../shared/model.ts'
 import type { DB } from './db.ts'
 import { uid } from './db.ts'
 import type { ComposioHub } from './composio.ts'
@@ -34,7 +34,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
   const cal = hub.forUser(userId)
   const server = new McpServer({ name: 'adhdial', version: '1.0.0' }, { instructions: INSTRUCTIONS })
 
-  const tz = () => db.data.settings.timezone || 'UTC'
+  const tz = () => safeTimeZone(db.data.settings.timezone)
   const now = () => Date.now()
   const apply = (...ops: Op[]) => db.apply(ops).data
 
@@ -86,18 +86,29 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
     throw new UserError(`No project called "${ref}". Existing: ${d.projects.map((x) => x.name).join(', ') || 'none'}.`)
   }
 
+  class NotFound extends UserError {}
+
+  /** Exact id/title, or a single unambiguous partial match — never a guess, since callers may overwrite it. */
   function findNote(ref: string) {
     const q = ref.trim().toLowerCase()
-    const n = db.data.notes.find((x) => x.id === ref) ?? db.data.notes.find((x) => x.title.toLowerCase() === q) ?? db.data.notes.find((x) => x.title.toLowerCase().includes(q))
-    if (!n) throw new UserError(`No note matches "${ref}".`)
-    return n
+    const notes = db.data.notes
+    const exact = notes.find((x) => x.id === ref) ?? notes.filter((x) => x.title.trim().toLowerCase() === q)[0]
+    if (exact) {
+      const same = notes.filter((x) => x.title.trim().toLowerCase() === q)
+      if (same.length > 1) throw new UserError(`Several notes are titled "${ref}": ${same.map((n) => n.id).join(', ')}. Use the id.`)
+      return exact
+    }
+    const partial = notes.filter((x) => x.title.toLowerCase().includes(q))
+    if (partial.length === 1) return partial[0]
+    if (!partial.length) throw new NotFound(`No note matches "${ref}".`)
+    throw new UserError(`"${ref}" matches several notes: ${partial.slice(0, 8).map((n) => `${n.title || 'Untitled'} (${n.id})`).join('; ')}. Use the exact title or id.`)
   }
 
   async function calendarFor(day: string, days = 1) {
     if (!cal.configured) return { available: false as const, reason: 'Composio not configured' }
     try {
       const [a, b] = dayRange(day, tz(), days)
-      const events = await cal.events(a, b)
+      const events = await cal.events(a, b, tz())
       return {
         available: true as const,
         events: events.map((e) => ({
@@ -301,11 +312,12 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
       if (a.due !== undefined) patch.due = a.due
       if (a.left_off !== undefined) patch.leftOff = a.left_off
       const ops: Op[] = []
-      if (patch.status === 'done') {
-        delete patch.status
-        ops.push({ type: 'completeTask', args: { id: t.id, now: now() } })
-      }
-      if (Object.keys(patch).length) ops.unshift({ type: 'updateTask', args: { id: t.id, patch } })
+      const wantDone = patch.status === 'done'
+      if (wantDone) delete patch.status
+      // Reopening a finished task clears its completion before the new status is applied.
+      if (patch.status && t.status === 'done') ops.push({ type: 'reopenTask', args: { id: t.id } })
+      if (Object.keys(patch).length) ops.push({ type: 'updateTask', args: { id: t.id, patch } })
+      if (wantDone) ops.push({ type: 'completeTask', args: { id: t.id, now: now() } })
       const d = ops.length ? apply(...ops) : db.data
       return view(d.tasks.find((x) => x.id === t.id)!, d)
     }),
@@ -513,7 +525,8 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
       let existing
       try {
         existing = mode === 'create' ? undefined : findNote(title)
-      } catch {
+      } catch (e) {
+        if (!(e instanceof NotFound)) throw e // ambiguous: ask, don't create a duplicate or overwrite
         existing = undefined
       }
       if (!existing) {
@@ -553,18 +566,32 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
       },
     },
     safe(async ({ task, start, minutes }) => {
-      if (!cal.configured) throw new UserError('Calendar is not connected (Composio not configured on the server).')
       const t = findTask(task)
       let at: Date
-      if (/^\d{1,2}:\d{2}$/.test(start)) at = zoned(db.today(), start, tz())
-      else if (/^\d{4}-\d{2}-\d{2}[ T]\d{1,2}:\d{2}$/.test(start)) at = zoned(start.slice(0, 10), start.slice(11), tz())
-      else at = new Date(start)
+      const validTime = (hm: string) => {
+        const [h, m] = hm.split(':').map(Number)
+        if (!(h >= 0 && h <= 23 && m >= 0 && m <= 59)) throw new UserError(`"${hm}" isn't a valid time.`)
+      }
+      const validDate = (ymd: string) => {
+        const [y, mo, d] = ymd.split('-').map(Number)
+        const dt = new Date(Date.UTC(y, mo - 1, d))
+        if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) throw new UserError(`"${ymd}" isn't a real date.`)
+      }
+      if (/^\d{1,2}:\d{2}$/.test(start)) {
+        validTime(start)
+        at = zoned(db.today(), start, tz())
+      } else if (/^\d{4}-\d{2}-\d{2}[ T]\d{1,2}:\d{2}$/.test(start)) {
+        validDate(start.slice(0, 10))
+        validTime(start.slice(11))
+        at = zoned(start.slice(0, 10), start.slice(11), tz())
+      } else at = new Date(start)
       if (isNaN(at.getTime())) throw new UserError(`Couldn't understand start time "${start}".`)
+      if (!cal.configured) throw new UserError('Calendar is not connected (Composio not configured on the server).')
       const mins = minutes ?? Math.max(15, (t.estimate ?? 30) - t.spent)
       await cal.createEvent({ title: `🎯 ${t.title}`, start: at, minutes: mins, description: 'Time block from ADHDial', timezone: tz() })
       const day = at.toLocaleDateString('en-CA', { timeZone: tz() })
-      if (day === db.today()) apply({ type: 'planForToday', args: { id: t.id, today: day, big: t.big } })
-      else apply({ type: 'updateTask', args: { id: t.id, patch: { plannedFor: day } } })
+      // Same planning op as "today", aimed at the block's day, so the Big 3 limit applies to that day.
+      apply({ type: 'planForToday', args: { id: t.id, today: day, big: t.big } })
       return `Blocked ${mins} min for "${t.title}" at ${fmtTime(at.toISOString(), tz())} on ${day}.`
     }),
   )

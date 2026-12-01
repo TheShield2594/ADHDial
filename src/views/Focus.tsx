@@ -6,6 +6,7 @@ import { fmtClock, remainingMs, useFocus } from '../lib/focus'
 import { celebrate, chime, noiseOn, startNoise, stopNoise } from '../lib/sound'
 import { clockIn, dayKey, fmtMinutes } from '../lib/util'
 import { Checkbox } from '../components/TaskRow'
+import { Dialog } from '../components/Dialog'
 
 const PRESETS = [5, 10, 15, 20, 25, 45]
 
@@ -68,7 +69,7 @@ export function useFocusEngine() {
         chime('warn') // transition warning: wrap-up time, not a cliff
       }
       if (left <= 0) {
-        if (f.phase === 'focus') logFocus(f.taskId, Math.round(f.total / 60_000))
+        if (f.phase === 'focus') logFocus(f.taskId, Math.round(f.total / 60_000), f.blockId ?? undefined)
         chime('end')
         f.complete()
         if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
@@ -91,6 +92,12 @@ export function Focus() {
   const [thought, setThought] = useState('')
   const [noise, setNoise] = useState(noiseOn())
   const [leftOff, setLeftOff] = useState('')
+  const [draftFor, setDraftFor] = useState(f.taskId)
+  if (draftFor !== f.taskId) {
+    // the breadcrumb draft belongs to one task; never carry it over to the next
+    setDraftFor(f.taskId)
+    setLeftOff('')
+  }
 
   useEffect(() => {
     const t = setInterval(() => tick((n) => n + 1), 250)
@@ -116,7 +123,7 @@ export function Focus() {
   const stopEarly = () => {
     if (f.phase === 'focus') {
       const spent = Math.round((f.total - left) / 60_000)
-      if (spent >= 1) logFocus(f.taskId, spent)
+      if (spent >= 1) logFocus(f.taskId, spent, f.blockId ?? undefined)
     }
     f.stop()
   }
@@ -319,8 +326,13 @@ export function Focus() {
       </div>
 
       {f.finished && (
-        <div className="modal-wrap">
-          <div className="modal">
+        <Dialog
+          onClose={() => {
+            if (task && leftOff.trim()) updateTask(task.id, { leftOff: leftOff.trim() })
+            setLeftOff('')
+            f.ack()
+          }}
+        >
             {f.finished === 'focus' ? (
               <>
                 <p className="eyebrow">Block complete</p>
@@ -363,6 +375,7 @@ export function Focus() {
                         celebrate(true)
                         f.ack()
                         f.setTask(null)
+                        setLeftOff('')
                       }}
                     >
                       ✓ Task’s done!
@@ -401,8 +414,7 @@ export function Focus() {
                 </div>
               </>
             )}
-          </div>
-        </div>
+        </Dialog>
       )}
     </div>
   )

@@ -51,7 +51,8 @@ interface Actions {
   deleteNote: (id: string) => void
 
   checkIn: (c: CheckIn) => void
-  logFocus: (taskId: string | null, minutes: number) => void
+  /** `blockId` identifies the focus block, so logging it twice (retry, two tabs) counts once. */
+  logFocus: (taskId: string | null, minutes: number, blockId?: string) => void
   saveShutdown: (text: string) => void
   updateSettings: (s: Partial<Settings>) => void
   finishOnboarding: (name: string) => void
@@ -135,7 +136,7 @@ export const useStore = create<State>()(
         deleteNote: (id) => dispatch({ type: 'deleteNote', args: { id } }),
 
         checkIn: (checkIn) => dispatch({ type: 'checkIn', args: { day: today(), checkIn } }),
-        logFocus: (taskId, minutes) => dispatch({ type: 'logFocus', args: { id: uid(), taskId, minutes, now: now() } }),
+        logFocus: (taskId, minutes, blockId) => dispatch({ type: 'logFocus', args: { id: blockId ?? uid(), taskId, minutes, now: now() } }),
         saveShutdown: (text) => dispatch({ type: 'saveShutdown', args: { day: today(), text } }),
         updateSettings: (patch) => dispatch({ type: 'updateSettings', args: { patch } }),
         finishOnboarding: (name) => dispatch({ type: 'finishOnboarding', args: { name } }),
@@ -171,14 +172,16 @@ export const getData = (): Data => pickData(useStore.getState())
 /** Replace data with the server's copy, re-applying anything still in flight on top. */
 export function rebase(server: Data, version: number, stillPending: Op[]) {
   let d = server
+  const kept: Op[] = []
   for (const op of stillPending) {
     try {
       d = applyOp(d, op)
+      kept.push(op)
     } catch {
-      /* op no longer applies — drop it */
+      /* op no longer applies — drop it so it can't poison the next batch */
     }
   }
-  useStore.setState({ ...d, version, pending: stillPending })
+  useStore.setState({ ...d, version, pending: kept })
 }
 
 export const exportState = () => ({ app: 'ADHDial', version: 2, exportedAt: new Date().toISOString(), ...getData() })

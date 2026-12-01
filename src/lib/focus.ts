@@ -1,10 +1,13 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { uid } from './util'
 
 export type Phase = 'idle' | 'focus' | 'break'
 
 interface FocusState {
   taskId: string | null
+  /** id of the current focus block (stable across tabs and retries) */
+  blockId: string | null
   phase: Phase
   /** epoch ms when the current phase ends (while running) */
   endsAt: number | null
@@ -26,12 +29,15 @@ interface FocusState {
   ack: () => void
   park: (thought: string) => void
   clearParking: () => void
+  /** Back to a clean, idle state (sign-out, data reset). */
+  reset: () => void
 }
 
 export const useFocus = create<FocusState>()(
   persist(
     (set, get) => ({
       taskId: null,
+      blockId: null,
       phase: 'idle',
       endsAt: null,
       pausedLeft: null,
@@ -39,8 +45,9 @@ export const useFocus = create<FocusState>()(
       warned: false,
       finished: null,
       parking: [],
-      setTask: (id) => set({ taskId: id }),
-      start: (phase, minutes) => set({ phase, finished: null, total: minutes * 60_000, endsAt: Date.now() + minutes * 60_000, pausedLeft: null, warned: false }),
+      // A running focus block belongs to the task it started with; switch tasks between blocks.
+      setTask: (id) => get().phase !== 'focus' && set({ taskId: id }),
+      start: (phase, minutes) => set({ phase, blockId: phase === 'focus' ? uid() : get().blockId, finished: null, total: minutes * 60_000, endsAt: Date.now() + minutes * 60_000, pausedLeft: null, warned: false }),
       pause: () => {
         const { endsAt } = get()
         if (endsAt) set({ pausedLeft: Math.max(0, endsAt - Date.now()), endsAt: null })
@@ -65,6 +72,7 @@ export const useFocus = create<FocusState>()(
       ack: () => set({ finished: null }),
       park: (thought) => set((s) => ({ parking: [...s.parking, thought] })),
       clearParking: () => set({ parking: [] }),
+      reset: () => set({ taskId: null, blockId: null, phase: 'idle', endsAt: null, pausedLeft: null, total: 0, warned: false, finished: null, parking: [] }),
     }),
     { name: 'adhdial-focus' },
   ),

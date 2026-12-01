@@ -3,7 +3,7 @@ import { existsSync, readFileSync, renameSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { normalize, ops as OPS, type Op } from '../shared/model.ts'
+import { normalize, ops as OPS, safeTimeZone, type Op } from '../shared/model.ts'
 import { DB, secret, type Role, type User } from './db.ts'
 import {
   adminOnly,
@@ -13,7 +13,10 @@ import {
   dummyVerify,
   emailOk,
   hashPassword,
+  isLimited,
   limited,
+  MAX_CRED,
+  recordFailure,
   passwordProblem,
   readCookie,
   SESSION_TTL,
@@ -26,6 +29,8 @@ import { createMcpServer } from './mcp.ts'
 import { dayRange } from './time.ts'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+// Plain `npm start` should pick up .env just like docker compose does.
+if (existsSync(path.join(root, '.env'))) process.loadEnvFile(path.join(root, '.env'))
 const PORT = Number(process.env.PORT ?? 8787)
 const HOST = process.env.HOST ?? '0.0.0.0'
 const DATA_DIR = path.resolve(process.env.DATA_DIR ?? path.join(root, 'data'))
@@ -43,7 +48,11 @@ const setupCode = process.env.ADHDIAL_SETUP_CODE || secret(9)
 
 const app = express()
 app.disable('x-powered-by')
-app.set('trust proxy', 'loopback, linklocal, uniquelocal')
+// Only trust X-Forwarded-For from proxies we know about, so clients can't pick their own
+// rate-limit key. Default: a reverse proxy on the same machine. Behind Docker or a LAN proxy,
+// set TRUST_PROXY to its address (or a count of hops); "false" disables it.
+const trustProxy = process.env.TRUST_PROXY ?? 'loopback'
+app.set('trust proxy', trustProxy === 'false' ? false : /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy)
 app.use(express.json({ limit: '10mb' }))
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -78,18 +87,31 @@ app.post('/api/auth/setup', async (req, res) => {
   if (!emailOk(email)) return bad(res, 'Please enter a valid email.')
   const pwErr = passwordProblem(password)
   if (pwErr) return bad(res, pwErr)
-  const u = db.createUser({ email, name: String(name ?? ''), passwordHash: await hashPassword(password), role: 'admin' }, legacyData())
+  const passwordHash = await hashPassword(password)
+  // Re-check after the await so two simultaneous setups can't both create an admin.
+  if (db.userCount() > 0) return bad(res, 'Already set up — sign in instead.', 409)
+  const legacy = legacyData()
+  const u = db.createUser({ email, name: String(name ?? ''), passwordHash, role: 'admin' }, legacy?.data)
+  legacy?.commit()
   console.log(`✓ Admin account created for ${u.email}`)
   startSession(req, res, u)
 })
 
 app.post('/api/auth/login', async (req, res) => {
   const { email, password } = req.body ?? {}
-  if (typeof email !== 'string' || typeof password !== 'string') return bad(res, 'Email and password, please.')
-  if (limited(`login:${ip(req)}`, 20) || limited(`login:${email.toLowerCase()}`, 8)) return bad(res, 'Too many attempts. Take a breather and try again in 15 minutes.', 429)
+  if (typeof email !== 'string' || typeof password !== 'string' || email.length > MAX_CRED || password.length > MAX_CRED) {
+    return bad(res, 'Email and password, please.')
+  }
+  // Per-IP limit is the broad guard. The per-email limit is keyed by IP too, so nobody can
+  // lock someone else out, and it only counts failures.
+  const emailKey = `login:${ip(req)}:${email.trim().toLowerCase()}`
+  if (limited(`login:${ip(req)}`, 30) || isLimited(emailKey, 8)) return bad(res, 'Too many attempts. Take a breather and try again in 15 minutes.', 429)
   const found = db.userWithHash(email)
   const ok = found ? await verifyPassword(password, found.hash) : await dummyVerify(password)
-  if (!found || !ok) return bad(res, 'That email and password don’t match.', 401)
+  if (!found || !ok) {
+    recordFailure(emailKey)
+    return bad(res, 'That email and password don’t match.', 401)
+  }
   startSession(req, res, found.user)
 })
 
@@ -112,25 +134,37 @@ app.get('/api/auth/link/:kind/:code', (req, res) => {
 app.post('/api/auth/register', async (req, res) => {
   if (limited(`register:${ip(req)}`, 10)) return bad(res, 'Too many attempts. Try again later.', 429)
   const { name, email, password, invite } = req.body ?? {}
-  const inv = typeof invite === 'string' ? db.findInvite(invite, 'invite') : null
-  if (!inv && !ALLOW_SIGNUP) return bad(res, 'You need an invite link to join this ADHDial.', 403)
+  const check = (): { error?: string; code?: number; inv?: ReturnType<typeof db.findInvite> } => {
+    const inv = typeof invite === 'string' ? db.findInvite(invite, 'invite') : null
+    if (!inv && !ALLOW_SIGNUP) return { error: 'You need an invite link to join this ADHDial.', code: 403 }
+    if (db.userWithHash(email)) return { error: 'There’s already an account with that email — try signing in.', code: 409 }
+    return { inv }
+  }
   if (!emailOk(email)) return bad(res, 'Please enter a valid email.')
   const pwErr = passwordProblem(password)
   if (pwErr) return bad(res, pwErr)
-  if (db.userWithHash(email)) return bad(res, 'There’s already an account with that email — try signing in.', 409)
-  const u = db.createUser({ email, name: String(name ?? ''), passwordHash: await hashPassword(password), role: (inv?.role as Role) ?? 'member' })
-  if (inv) db.useInvite(inv.id)
+  const first = check()
+  if (first.error) return bad(res, first.error, first.code)
+  const passwordHash = await hashPassword(password)
+  // Re-validate and write with no await in between, so an invite can only ever be used once.
+  const c = check()
+  if (c.error) return bad(res, c.error, c.code)
+  const u = db.createUser({ email, name: String(name ?? ''), passwordHash, role: (c.inv?.role as Role) ?? 'member' })
+  if (c.inv) db.useInvite(c.inv.id)
   startSession(req, res, u)
 })
 
 app.post('/api/auth/reset', async (req, res) => {
   if (limited(`reset:${ip(req)}`, 10)) return bad(res, 'Too many attempts. Try again later.', 429)
   const { code, password } = req.body ?? {}
-  const inv = typeof code === 'string' ? db.findInvite(code, 'reset') : null
-  if (!inv?.userId) return bad(res, 'This reset link has expired or was already used.', 404)
+  const find = () => (typeof code === 'string' ? db.findInvite(code, 'reset') : null)
+  if (!find()?.userId) return bad(res, 'This reset link has expired or was already used.', 404)
   const pwErr = passwordProblem(password)
   if (pwErr) return bad(res, pwErr)
-  db.updateUser(inv.userId, { passwordHash: await hashPassword(password) })
+  const passwordHash = await hashPassword(password)
+  const inv = find()
+  if (!inv?.userId) return bad(res, 'This reset link has expired or was already used.', 404)
+  db.updateUser(inv.userId, { passwordHash })
   db.useInvite(inv.id)
   db.deleteSessionsFor(inv.userId) // sign out everywhere else
   startSession(req, res, db.userById(inv.userId)!)
@@ -270,8 +304,9 @@ app.get('/api/calendar', auth, async (req, res) => {
   try {
     const uid = req.user!.id
     const day = typeof req.query.date === 'string' ? req.query.date : db.today(uid)
-    const [a, b] = dayRange(day, db.load(uid).data.settings.timezone || 'UTC', Math.min(14, Number(req.query.days) || 1))
-    res.json({ available: true, events: await hub.forUser(uid).events(a, b) })
+    const tz = safeTimeZone(db.load(uid).data.settings.timezone)
+    const [a, b] = dayRange(day, tz, Math.min(14, Number(req.query.days) || 1))
+    res.json({ available: true, events: await hub.forUser(uid).events(a, b, tz) })
   } catch (e) {
     res.json({ available: false, events: [], error: (e as Error).message })
   }
@@ -282,7 +317,7 @@ app.post('/api/calendar/block', auth, async (req, res) => {
   const at = new Date(start)
   if (typeof title !== 'string' || isNaN(at.getTime()) || !(minutes > 0)) return bad(res, 'title, start (ISO) and minutes are required')
   try {
-    const tz = db.load(req.user!.id).data.settings.timezone || 'UTC'
+    const tz = safeTimeZone(db.load(req.user!.id).data.settings.timezone)
     await hub.forUser(req.user!.id).createEvent({ title: `🎯 ${title}`, start: at, minutes: Math.min(480, Math.round(minutes)), description: 'Time block from ADHDial', timezone: tz })
     res.json({ ok: true })
   } catch (e) {
@@ -323,15 +358,22 @@ if (existsSync(dist)) {
 }
 app.use('/api', (_req, res) => bad(res, 'Not found', 404))
 
-/** Data from the earlier single-user JSON version becomes the first admin's data. */
+/**
+ * Data from the earlier single-user JSON version becomes the first admin's data.
+ * The file is only renamed (`commit`) once the account really exists.
+ */
 function legacyData() {
   const file = path.join(DATA_DIR, 'adhdial.json')
   if (!existsSync(file)) return undefined
   try {
-    const d = normalize(JSON.parse(readFileSync(file, 'utf8')).data)
-    renameSync(file, `${file}.imported`)
-    console.log('✓ Imported data from the previous single-user version')
-    return d
+    const data = normalize(JSON.parse(readFileSync(file, 'utf8')).data)
+    return {
+      data,
+      commit: () => {
+        renameSync(file, `${file}.imported`)
+        console.log('✓ Imported data from the previous single-user version')
+      },
+    }
   } catch {
     return undefined
   }

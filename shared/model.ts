@@ -134,6 +134,17 @@ export const defaultSettings: Settings = {
 
 /* ───────────── dates ───────────── */
 
+/** A valid IANA zone, or 'UTC'. Settings come from clients and backups, so never trust them blindly. */
+export function safeTimeZone(tz: unknown): string {
+  if (typeof tz !== 'string' || !tz) return 'UTC'
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz })
+    return tz
+  } catch {
+    return 'UTC'
+  }
+}
+
 /** Calendar date (YYYY-MM-DD) of `d` in `timeZone` (defaults to the runtime's local zone). */
 export function dayKey(d: Date = new Date(), timeZone?: string): string {
   if (!timeZone) {
@@ -143,7 +154,7 @@ export function dayKey(d: Date = new Date(), timeZone?: string): string {
     return `${y}-${m}-${day}`
   }
   // en-CA formats as YYYY-MM-DD
-  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+  return new Intl.DateTimeFormat('en-CA', { timeZone: safeTimeZone(timeZone), year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
 }
 
 export function addDays(key: string, n: number): string {
@@ -233,7 +244,9 @@ export function seedData(today: string, idGen: () => string, now = Date.now()): 
 const mapTask = (d: Data, id: string, f: (t: Task) => Task): Data => ({ ...d, tasks: d.tasks.map((t) => (t.id === id ? f(t) : t)) })
 
 export const ops = {
-  addTask: (d: Data, a: { id: string; now: number; draft: Draft }): Data => ({ ...d, tasks: [newTask(a.id, a.now, a.draft), ...d.tasks] }),
+  // "add" ops are idempotent (same id twice = no-op), so a retried sync batch can't duplicate anything.
+  addTask: (d: Data, a: { id: string; now: number; draft: Draft }): Data =>
+    d.tasks.some((t) => t.id === a.id) ? d : { ...d, tasks: [newTask(a.id, a.now, a.draft), ...d.tasks] },
   updateTask: (d: Data, a: { id: string; patch: Partial<Task> }): Data => {
     // never let a patch change identity
     const { id: _ignore, createdAt: _c, ...patch } = a.patch
@@ -248,7 +261,7 @@ export const ops = {
   toggleStep: (d: Data, a: { taskId: string; stepId: string }): Data =>
     mapTask(d, a.taskId, (t) => ({ ...t, steps: t.steps.map((s) => (s.id === a.stepId ? { ...s, done: !s.done } : s)) })),
   addStep: (d: Data, a: { taskId: string; id: string; text: string }): Data =>
-    mapTask(d, a.taskId, (t) => ({ ...t, steps: [...t.steps, { id: a.id, text: a.text, done: false }] })),
+    mapTask(d, a.taskId, (t) => (t.steps.some((s) => s.id === a.id) ? t : { ...t, steps: [...t.steps, { id: a.id, text: a.text, done: false }] })),
   removeStep: (d: Data, a: { taskId: string; stepId: string }): Data =>
     mapTask(d, a.taskId, (t) => ({ ...t, steps: t.steps.filter((s) => s.id !== a.stepId) })),
   planForToday: (d: Data, a: { id: string; today: string; big?: boolean }): Data => {
@@ -265,13 +278,14 @@ export const ops = {
   rollOver: (d: Data, a: { id: string; today: string }): Data =>
     mapTask(d, a.id, (t) => ({ ...t, plannedFor: addDays(a.today, 1), big: false, rolledOver: t.rolledOver + 1 })),
 
-  addProject: (d: Data, a: { id: string; now: number; project: Partial<Project> & { name: string } }): Data => ({
+  addProject: (d: Data, a: { id: string; now: number; project: Partial<Project> & { name: string } }): Data =>
+    d.projects.some((p) => p.id === a.id) ? d : {
     ...d,
     projects: [
       ...d.projects,
       { emoji: '✨', color: PALETTE[d.projects.length % PALETTE.length], why: '', archived: false, ...a.project, id: a.id, createdAt: a.now },
     ],
-  }),
+  },
   updateProject: (d: Data, a: { id: string; patch: Partial<Project> }): Data => ({
     ...d,
     projects: d.projects.map((p) => (p.id === a.id ? { ...p, ...a.patch, id: p.id } : p)),
@@ -282,10 +296,8 @@ export const ops = {
     tasks: d.tasks.map((t) => (t.projectId === a.id ? { ...t, projectId: null } : t)),
   }),
 
-  addNote: (d: Data, a: { id: string; now: number; note?: Partial<Note> }): Data => ({
-    ...d,
-    notes: [{ title: '', body: '', pinned: false, ...a.note, id: a.id, createdAt: a.now, updatedAt: a.now }, ...d.notes],
-  }),
+  addNote: (d: Data, a: { id: string; now: number; note?: Partial<Note> }): Data =>
+    d.notes.some((n) => n.id === a.id) ? d : { ...d, notes: [{ title: '', body: '', pinned: false, ...a.note, id: a.id, createdAt: a.now, updatedAt: a.now }, ...d.notes] },
   updateNote: (d: Data, a: { id: string; now: number; patch: Partial<Note> }): Data => ({
     ...d,
     notes: d.notes.map((n) => (n.id === a.id ? { ...n, ...a.patch, id: n.id, updatedAt: a.now } : n)),
@@ -293,13 +305,19 @@ export const ops = {
   deleteNote: (d: Data, a: { id: string }): Data => ({ ...d, notes: d.notes.filter((n) => n.id !== a.id) }),
 
   checkIn: (d: Data, a: { day: string; checkIn: CheckIn }): Data => ({ ...d, checkIns: { ...d.checkIns, [a.day]: a.checkIn } }),
-  logFocus: (d: Data, a: { id: string; taskId: string | null; minutes: number; now: number }): Data => ({
+  // The id is the focus block's id, so two tabs (or a retry) logging the same block count it once.
+  logFocus: (d: Data, a: { id: string; taskId: string | null; minutes: number; now: number }): Data =>
+    d.focusLog.some((f) => f.id === a.id) ? d : {
     ...d,
     focusLog: [...d.focusLog, { id: a.id, taskId: a.taskId, minutes: a.minutes, at: a.now }],
     tasks: a.taskId ? d.tasks.map((t) => (t.id === a.taskId ? { ...t, spent: t.spent + a.minutes } : t)) : d.tasks,
-  }),
+  },
   saveShutdown: (d: Data, a: { day: string; text: string }): Data => ({ ...d, shutdowns: { ...d.shutdowns, [a.day]: a.text } }),
-  updateSettings: (d: Data, a: { patch: Partial<Settings> }): Data => ({ ...d, settings: { ...d.settings, ...a.patch } }),
+  updateSettings: (d: Data, a: { patch: Partial<Settings> }): Data => {
+    const settings = { ...d.settings, ...a.patch }
+    settings.timezone = safeTimeZone(settings.timezone)
+    return { ...d, settings }
+  },
   finishOnboarding: (d: Data, a: { name: string }): Data => ({ ...d, onboarded: true, settings: { ...d.settings, name: a.name } }),
   importAll: (_d: Data, a: { data: Data }): Data => normalize(a.data),
 }
@@ -318,14 +336,40 @@ export function applyOp(d: Data, op: Op): Data {
 export function normalize(input: unknown): Data {
   const d = (input ?? {}) as Partial<Data>
   if (!Array.isArray(d.tasks) || !Array.isArray(d.projects) || !Array.isArray(d.notes)) throw new Error('Not ADHDial data')
+  const obj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object'
+  const str = (v: unknown, dflt = '') => (typeof v === 'string' ? v : dflt)
+  const num = (v: unknown, dflt = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : dflt)
+  const now = Date.now()
+  // Records missing the fields views rely on are dropped rather than crashing a screen later.
+  const tasks = d.tasks
+    .filter((t): t is Task => obj(t) && typeof t.id === 'string' && typeof t.title === 'string')
+    .map((t) => newTask(t.id, num(t.createdAt, now), {
+      ...t,
+      title: t.title,
+      notes: str(t.notes),
+      status: STATUSES.includes(t.status) ? t.status : 'next',
+      energy: ENERGIES.includes(t.energy as Energy) ? t.energy : null,
+      steps: Array.isArray(t.steps) ? t.steps.filter((x) => obj(x) && typeof x.id === 'string' && typeof x.text === 'string').map((x) => ({ id: x.id, text: x.text, done: !!x.done })) : [],
+      leftOff: str(t.leftOff),
+      spent: num(t.spent),
+      rolledOver: num(t.rolledOver),
+    }))
+  const projects = d.projects
+    .filter((p): p is Project => obj(p) && typeof p.id === 'string' && typeof p.name === 'string')
+    .map((p) => ({ id: p.id, name: p.name, emoji: str(p.emoji, '✨'), color: str(p.color, PALETTE[0]), why: str(p.why), archived: !!p.archived, createdAt: num(p.createdAt, now) }))
+  const notes = d.notes
+    .filter((n): n is Note => obj(n) && typeof n.id === 'string')
+    .map((n) => ({ id: n.id, title: str(n.title), body: str(n.body), pinned: !!n.pinned, createdAt: num(n.createdAt, now), updatedAt: num(n.updatedAt, now) }))
+  const settings = { ...defaultSettings, ...(obj(d.settings) ? d.settings : {}) }
+  settings.timezone = safeTimeZone(settings.timezone)
   return {
-    tasks: d.tasks.map((t) => newTask(t.id, t.createdAt ?? Date.now(), t)),
-    projects: d.projects,
-    notes: d.notes,
-    checkIns: d.checkIns ?? {},
-    focusLog: d.focusLog ?? [],
-    shutdowns: d.shutdowns ?? {},
-    settings: { ...defaultSettings, ...(d.settings ?? {}) },
+    tasks,
+    projects,
+    notes,
+    checkIns: obj(d.checkIns) ? d.checkIns : {},
+    focusLog: Array.isArray(d.focusLog) ? d.focusLog.filter((f) => obj(f) && typeof f.id === 'string') : [],
+    shutdowns: obj(d.shutdowns) ? d.shutdowns : {},
+    settings,
     onboarded: d.onboarded ?? true,
   }
 }

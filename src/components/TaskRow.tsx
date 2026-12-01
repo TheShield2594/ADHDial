@@ -65,7 +65,14 @@ export function TaskRow({
       onClick={() => openTask(task.id)}
       role="button"
       tabIndex={0}
-      onKeyDown={(e) => e.key === 'Enter' && openTask(task.id)}
+      onKeyDown={(e) => {
+        // Only the row itself — not keys bubbling up from the checkbox or action buttons.
+        if (e.target !== e.currentTarget) return
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          openTask(task.id)
+        }
+      }}
     >
       <Checkbox task={task} />
       <div className="task-main">

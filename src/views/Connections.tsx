@@ -145,8 +145,13 @@ export function Connections() {
                   className="btn btn-sm btn-ghost"
                   onClick={async () => {
                     if (!confirm(`Revoke “${t.name}”? Anything using it stops working immediately.`)) return
-                    await api(`/api/tokens/${t.id}`, { method: 'DELETE' })
-                    await loadTokens()
+                    setErr('')
+                    try {
+                      await api(`/api/tokens/${t.id}`, { method: 'DELETE' })
+                      await loadTokens()
+                    } catch (e) {
+                      setErr(`Couldn’t revoke “${t.name}”: ${(e as Error).message}`)
+                    }
                   }}
                 >
                   <Trash2 size={14} /> Revoke

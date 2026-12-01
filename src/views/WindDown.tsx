@@ -3,7 +3,7 @@ import { ArrowRight, Moon, Trash2 } from 'lucide-react'
 import { useStore } from '../store'
 import { go } from '../lib/nav'
 import { celebrate } from '../lib/sound'
-import { dayKey } from '../lib/util'
+import { dayKey, parseLines } from '../lib/util'
 
 /**
  * End-of-day shutdown ritual. Closing open loops lowers the "did I forget something?"
@@ -72,7 +72,12 @@ export function WindDown() {
                     <button className="btn btn-sm" onClick={() => rollOver(t.id)} title="Move to tomorrow">
                       Tomorrow <ArrowRight size={14} />
                     </button>
-                    <button className="btn btn-sm btn-ghost" onClick={() => unplan(t.id)} title="Back to the list, no date">
+                    <button className="btn btn-sm btn-ghost" onClick={() => {
+                        unplan(t.id)
+                        updateTask(t.id, { status: 'someday' })
+                      }}
+                      title="Park it in Someday, no date"
+                    >
                       Someday
                     </button>
                     <button className="icon-btn subtle" aria-label="Let it go" title="Let it go" onClick={() => deleteTask(t.id)}>
@@ -111,11 +116,7 @@ export function WindDown() {
       <button
         className="btn btn-primary btn-lg btn-block"
         onClick={() => {
-          dump
-            .split('\n')
-            .map((l) => l.trim())
-            .filter(Boolean)
-            .forEach((title) => addTask({ title, status: 'inbox' }))
+          parseLines(dump).forEach((title) => addTask({ title, status: 'inbox' }))
           saveShutdown(note.trim())
           celebrate()
           setDone(true)

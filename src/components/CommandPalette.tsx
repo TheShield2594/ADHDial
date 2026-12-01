@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, CornerDownLeft, FileText, Inbox, ListTodo, Search } from 'lucide-react'
+import { ArrowRight, CornerDownLeft, FileText, Inbox, ListTodo, Search, X } from 'lucide-react'
 import { useStore } from '../store'
 import { go, useUI, type View } from '../lib/nav'
 
 type Item =
-  | { kind: 'capture'; label: string }
-  | { kind: 'note'; label: string }
-  | { kind: 'task'; id: string; label: string; sub: string }
-  | { kind: 'open-note'; id: string; label: string }
-  | { kind: 'nav'; view: View; label: string }
+  | { kind: 'capture'; key: string; label: string }
+  | { kind: 'note'; key: string; label: string }
+  | { kind: 'task'; key: string; id: string; label: string; sub: string }
+  | { kind: 'open-note'; key: string; id: string; label: string }
+  | { kind: 'nav'; key: string; view: View; label: string }
 
 const NAV: { view: View; label: string }[] = [
   { view: 'today', label: 'Go to Today' },
@@ -34,9 +34,13 @@ export function CommandPalette() {
   const addTask = useStore((s) => s.addTask)
   const addNote = useStore((s) => s.addNote)
   const [q, setQ] = useState('')
-  const [sel, setSel] = useState(0)
+  // Selection follows the *item*, not a row number, so it survives results changing underneath.
+  const [selKey, setSelKey] = useState<string | null>(null)
   const [flash, setFlash] = useState('')
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+  const opener = useRef<Element | null>(null)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -51,9 +55,23 @@ export function CommandPalette() {
 
   useEffect(() => {
     if (open) {
+      opener.current = document.activeElement
       setQ('')
-      setSel(0)
+      setSelKey(null)
+    } else if (opener.current instanceof HTMLElement) {
+      opener.current.focus() // put focus back where it was
+      opener.current = null
     }
+  }, [open])
+
+  useEffect(() => () => void (flashTimer.current && clearTimeout(flashTimer.current)), [])
+
+  // Make the rest of the page inert while the palette is open.
+  useEffect(() => {
+    if (!open) return
+    const others = [...(document.querySelector('.shell')?.children ?? [])].filter((el) => !el.classList.contains('palette-wrap') && !el.hasAttribute('inert'))
+    others.forEach((el) => el.setAttribute('inert', ''))
+    return () => others.forEach((el) => el.removeAttribute('inert'))
   }, [open])
 
   const items = useMemo<Item[]>(() => {
@@ -61,121 +79,165 @@ export function CommandPalette() {
     const lq = t.toLowerCase()
     const out: Item[] = []
     if (t) {
-      out.push({ kind: 'capture', label: t })
-      out.push({ kind: 'note', label: t })
+      out.push({ kind: 'capture', key: 'capture', label: t })
+      out.push({ kind: 'note', key: 'note', label: t })
     }
     const taskHits = tasks
       .filter((x) => x.status !== 'done' && (!lq || x.title.toLowerCase().includes(lq)))
       .slice(0, lq ? 6 : 0)
-      .map((x) => ({ kind: 'task' as const, id: x.id, label: x.title, sub: x.status }))
+      .map((x) => ({ kind: 'task' as const, key: `t:${x.id}`, id: x.id, label: x.title, sub: x.status }))
     const noteHits = notes
       .filter((n) => lq && (n.title.toLowerCase().includes(lq) || n.body.toLowerCase().includes(lq)))
       .slice(0, 4)
-      .map((n) => ({ kind: 'open-note' as const, id: n.id, label: n.title || 'Untitled note' }))
-    const navHits = NAV.filter((n) => !lq || n.label.toLowerCase().includes(lq)).map((n) => ({ kind: 'nav' as const, ...n }))
+      .map((n) => ({ kind: 'open-note' as const, key: `n:${n.id}`, id: n.id, label: n.title || 'Untitled note' }))
+    const navHits = NAV.filter((n) => !lq || n.label.toLowerCase().includes(lq)).map((n) => ({ kind: 'nav' as const, key: `v:${n.view}`, ...n }))
     return [...out, ...taskHits, ...noteHits, ...navHits]
   }, [q, tasks, notes])
 
+  const selIndex = Math.max(0, items.findIndex((i) => i.key === selKey))
+  const selected = items[selIndex]
+
+  useEffect(() => {
+    if (!open) return
+    list.current?.querySelector(`[data-key="${CSS.escape(selected?.key ?? '')}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [open, selected?.key])
+
   if (!open) return null
 
+  const close = () => setOpen(false)
   const run = (it: Item | undefined, keepOpen = false) => {
     if (!it) return
     switch (it.kind) {
       case 'capture':
         addTask({ title: it.label, status: 'inbox' })
         setFlash(`Caught it: “${it.label}”`)
-        setTimeout(() => setFlash(''), 1600)
+        if (flashTimer.current) clearTimeout(flashTimer.current)
+        flashTimer.current = setTimeout(() => setFlash(''), 1600)
         setQ('')
-        setSel(0)
-        if (!keepOpen) setOpen(false)
+        setSelKey(null)
+        if (!keepOpen) close()
         return
       case 'note': {
         const id = addNote({ title: it.label })
-        setOpen(false)
+        close()
         go('notes', id)
         return
       }
       case 'task':
-        setOpen(false)
+        close()
         openTask(it.id)
         return
       case 'open-note':
-        setOpen(false)
+        close()
         go('notes', it.id)
         return
       case 'nav':
-        setOpen(false)
+        close()
         go(it.view)
     }
   }
 
+  const optionId = (key: string) => `palette-opt-${key.replace(/[^\w-]/g, '_')}`
+
   return (
-    <div className="palette-wrap" onClick={() => setOpen(false)}>
-      <div className="palette" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Capture or search">
+    <div className="palette-wrap" onClick={close}>
+      <div className="palette" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Capture or search">
         <div className="palette-input">
-          <Search size={18} />
+          <Search size={18} aria-hidden="true" />
           <input
             ref={input}
             autoFocus
             value={q}
             placeholder="Dump a thought, or search…"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="palette-results"
+            aria-activedescendant={selected ? optionId(selected.key) : undefined}
+            aria-autocomplete="list"
             onChange={(e) => {
               setQ(e.target.value)
-              setSel(0)
+              setSelKey(null)
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') setOpen(false)
-              else if (e.key === 'ArrowDown') {
+              if (e.nativeEvent.isComposing) return // let the IME finish first
+              const move = (d: number) => {
                 e.preventDefault()
-                setSel((s) => Math.min(items.length - 1, s + 1))
-              } else if (e.key === 'ArrowUp') {
-                e.preventDefault()
-                setSel((s) => Math.max(0, s - 1))
-              } else if (e.key === 'Enter') {
+                const next = items[Math.min(items.length - 1, Math.max(0, selIndex + d))]
+                if (next) setSelKey(next.key)
+              }
+              if (e.key === 'Escape') {
+                e.stopPropagation() // close the palette only, not the task drawer underneath
+                close()
+              } else if (e.key === 'ArrowDown') move(1)
+              else if (e.key === 'ArrowUp') move(-1)
+              else if (e.key === 'Tab') e.preventDefault() // the input is the only stop; keep focus here
+              else if (e.key === 'Enter') {
                 e.preventDefault()
                 // Shift+Enter = rapid-fire capture: keep the box open for the next thought
-                run(items[sel], e.shiftKey)
+                run(selected, e.shiftKey)
               }
             }}
           />
-          <kbd>esc</kbd>
+          <button className="icon-btn subtle" onClick={close} aria-label="Close" tabIndex={-1}>
+            <X size={16} />
+          </button>
         </div>
-        {flash && <div className="palette-flash">✓ {flash}</div>}
-        <ul className="palette-list">
-          {items.map((it, i) => (
-            <li key={i} className={i === sel ? 'sel' : ''} onMouseEnter={() => setSel(i)} onClick={() => run(it)}>
-              {it.kind === 'capture' && (
-                <>
-                  <Inbox size={16} /> <span>Brain-dump “<b>{it.label}</b>”</span>
-                </>
-              )}
-              {it.kind === 'note' && (
-                <>
-                  <FileText size={16} /> <span>New note “<b>{it.label}</b>”</span>
-                </>
-              )}
-              {it.kind === 'task' && (
-                <>
-                  <ListTodo size={16} /> <span>{it.label}</span>
-                  <small>{it.sub}</small>
-                </>
-              )}
-              {it.kind === 'open-note' && (
-                <>
-                  <FileText size={16} /> <span>{it.label}</span>
-                  <small>note</small>
-                </>
-              )}
-              {it.kind === 'nav' && (
-                <>
-                  <ArrowRight size={16} /> <span>{it.label}</span>
-                </>
-              )}
-              {i === sel && <CornerDownLeft size={14} className="enter" />}
-            </li>
-          ))}
+        <div role="status" aria-live="polite" className={flash ? 'palette-flash' : 'sr-only'}>
+          {flash && `✓ ${flash}`}
+        </div>
+        <ul className="palette-list" id="palette-results" role="listbox" aria-label="Results" ref={list}>
+          {items.map((it) => {
+            const sel = it.key === selected?.key
+            return (
+              <li
+                key={it.key}
+                id={optionId(it.key)}
+                data-key={it.key}
+                role="option"
+                aria-selected={sel}
+                className={sel ? 'sel' : ''}
+                onMouseEnter={() => setSelKey(it.key)}
+                onClick={() => run(it)}
+              >
+                {it.kind === 'capture' && (
+                  <>
+                    <Inbox size={16} aria-hidden="true" />{' '}
+                    <span>
+                      Brain-dump “<b>{it.label}</b>”
+                    </span>
+                  </>
+                )}
+                {it.kind === 'note' && (
+                  <>
+                    <FileText size={16} aria-hidden="true" />{' '}
+                    <span>
+                      New note “<b>{it.label}</b>”
+                    </span>
+                  </>
+                )}
+                {it.kind === 'task' && (
+                  <>
+                    <ListTodo size={16} aria-hidden="true" /> <span>{it.label}</span>
+                    <small>{it.sub}</small>
+                  </>
+                )}
+                {it.kind === 'open-note' && (
+                  <>
+                    <FileText size={16} aria-hidden="true" /> <span>{it.label}</span>
+                    <small>note</small>
+                  </>
+                )}
+                {it.kind === 'nav' && (
+                  <>
+                    <ArrowRight size={16} aria-hidden="true" /> <span>{it.label}</span>
+                  </>
+                )}
+                {sel && <CornerDownLeft size={14} className="enter" aria-hidden="true" />}
+              </li>
+            )
+          })}
         </ul>
-        <footer className="palette-foot">
+        <footer className="palette-foot" aria-hidden="true">
           <span>
             <kbd>↵</kbd> capture
           </span>

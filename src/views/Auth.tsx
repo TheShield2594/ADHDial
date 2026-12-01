@@ -28,10 +28,12 @@ export function Auth() {
   const [code, setCode] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [linkOk, setLinkOk] = useState<boolean | null>(link ? null : true)
+  const [linkOk, setLinkOk] = useState<boolean | null>(link && initial !== 'setup' ? null : true)
+  /** Signed in fine, but loading data failed — retry the load, not the sign-in. */
+  const [loadFailed, setLoadFailed] = useState(false)
 
   useEffect(() => {
-    if (!link || mode === 'setup') return
+    if (!link || initial === 'setup') return
     api<{ email: string | null }>(`/api/auth/link/${link.kind}/${link.code}`)
       .then((r) => {
         setLinkOk(true)
@@ -47,6 +49,15 @@ export function Auth() {
   const c = COPY[mode]
   const needsName = mode === 'setup' || mode === 'invite' || mode === 'signup'
   const needsEmail = mode !== 'reset'
+
+  const loadData = async () => {
+    try {
+      await signedIn()
+      setLoadFailed(false)
+    } catch {
+      setLoadFailed(true)
+    }
+  }
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -64,7 +75,7 @@ export function Auth() {
       const path = { login: 'login', setup: 'setup', invite: 'register', signup: 'register', reset: 'reset' }[mode]
       await api(`/api/auth/${path}`, { method: 'POST', body: JSON.stringify(body) })
       if (link) history.replaceState(null, '', '#/today')
-      await signedIn()
+      await loadData()
     } catch (err) {
       setError((err as Error).message)
     } finally {
@@ -86,7 +97,24 @@ export function Auth() {
           <p className="lede">{c.lede}</p>
         </div>
 
-        {linkOk === false ? (
+        {loadFailed ? (
+          <>
+            <p className="form-error" role="alert">
+              You’re signed in, but your data didn’t load (connection hiccup?).
+            </p>
+            <button
+              className="btn btn-primary btn-lg btn-block"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true)
+                await loadData()
+                setBusy(false)
+              }}
+            >
+              Try again
+            </button>
+          </>
+        ) : linkOk === false ? (
           <>
             <p className="form-error">{error}</p>
             <button className="btn" onClick={() => (location.hash = '#/today', setMode('login'), setLinkOk(true), setError(''))}>

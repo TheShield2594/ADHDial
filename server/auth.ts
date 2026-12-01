@@ -35,6 +35,7 @@ export function passwordProblem(pw: unknown): string | null {
   return null
 }
 
+export const MAX_CRED = 200
 export const emailOk = (e: unknown): e is string => typeof e === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.trim()) && e.length <= 200
 
 /* ───────────── cookies ───────────── */
@@ -65,16 +66,25 @@ export function clearSessionCookie(req: Request, res: Response) {
 /* ───────────── rate limiting (login, signup, reset) ───────────── */
 
 const hits = new Map<string, { n: number; reset: number }>()
-/** true if the key has exceeded `max` attempts within `windowMs`. */
+
+/** Count an attempt for `key`; true if it has now exceeded `max` within `windowMs`. */
 export function limited(key: string, max = 10, windowMs = 15 * 60_000): boolean {
+  recordFailure(key, windowMs)
+  return isLimited(key, max)
+}
+
+/** Check without counting (e.g. before a login attempt). */
+export function isLimited(key: string, max: number): boolean {
+  const h = hits.get(key)
+  return !!h && h.reset >= Date.now() && h.n > max
+}
+
+/** Count one attempt, e.g. a failed password. */
+export function recordFailure(key: string, windowMs = 15 * 60_000) {
   const now = Date.now()
   const h = hits.get(key)
-  if (!h || h.reset < now) {
-    hits.set(key, { n: 1, reset: now + windowMs })
-    return false
-  }
-  h.n++
-  return h.n > max
+  if (!h || h.reset < now) hits.set(key, { n: 1, reset: now + windowMs })
+  else h.n++
 }
 setInterval(() => {
   const now = Date.now()
@@ -117,8 +127,18 @@ export function authenticate(db: DB, opts: { allowQueryKey?: boolean } = {}) {
     // Cookie-authenticated writes must come from our own pages (CSRF defence on top of SameSite=Lax).
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       const origin = req.headers.origin
-      if (origin && new URL(origin).host !== req.headers.host) return void res.status(403).json({ error: 'Cross-site request blocked' })
+      let sameHost = true
+      if (origin) {
+        try {
+          sameHost = new URL(origin).host === req.headers.host
+        } catch {
+          sameHost = false // e.g. "Origin: null" from sandboxed frames
+        }
+      }
+      if (!sameHost) return void res.status(403).json({ error: 'Cross-site request blocked' })
     }
+    // Keep the browser cookie in step with the server-side sliding expiry.
+    setSessionCookie(req, res, sid!)
     req.user = u
     req.via = 'session'
     next()

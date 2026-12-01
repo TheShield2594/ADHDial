@@ -88,7 +88,16 @@ export function AccountSection() {
       </form>
 
       <div className="row gap wrap">
-        <button className="btn" onClick={() => void signOut()}>
+        <button
+          className="btn"
+          onClick={async () => {
+            try {
+              await signOut()
+            } catch {
+              alert('Couldn’t reach the server to sign out. You’re still signed in — check your connection and try again.')
+            }
+          }}
+        >
           <LogOut size={15} /> Sign out
         </button>
         <button

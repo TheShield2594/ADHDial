@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { ArrowRight, CalendarCheck, Cloud, FileText, ListPlus, Trash2, Wand2 } from 'lucide-react'
 import { useStore } from '../store'
+import { parseLines } from '../lib/util'
 import { go } from '../lib/nav'
 import { Empty, EnergyPicker } from '../components/bits'
 import { TaskRow } from '../components/TaskRow'
@@ -16,10 +17,7 @@ export function Inbox() {
 
   const dump = () => {
     // One thought per line — paste a whole messy list and it splits itself.
-    const lines = text
-      .split('\n')
-      .map((l) => l.replace(/^[-*•\d.)\s]+/, '').trim())
-      .filter(Boolean)
+    const lines = parseLines(text)
     lines.reverse().forEach((title) => addTask({ title, status: 'inbox' }))
     setText('')
     ref.current?.focus()

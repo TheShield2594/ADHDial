@@ -17,6 +17,8 @@ export function useCalendar(date?: string) {
   const status = useStore((s) => s.syncStatus)
   const [events, setEvents] = useState<CalEvent[]>([])
   const [available, setAvailable] = useState(false)
+  /** true when the last refresh failed, so an empty list isn't mistaken for a free day */
+  const [stale, setStale] = useState(false)
   useEffect(() => {
     if (!serverInfo()?.composio || status === 'local' || status === 'signedout' || status === 'connecting') return
     let alive = true
@@ -26,8 +28,9 @@ export function useCalendar(date?: string) {
           if (!alive) return
           setAvailable(r.available)
           setEvents(r.events ?? [])
+          setStale(false)
         })
-        .catch(() => {})
+        .catch(() => alive && setStale(true))
     void load()
     const t = setInterval(load, 5 * 60_000)
     return () => {
@@ -35,7 +38,7 @@ export function useCalendar(date?: string) {
       clearInterval(t)
     }
   }, [date, status])
-  return { events, available }
+  return { events, available, stale }
 }
 
 export const calendarReady = () => !!serverInfo()?.composio

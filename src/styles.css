@@ -143,7 +143,8 @@
 :root[data-calm='true'] .main,
 :root[data-calm='true'] .sidebar,
 :root[data-calm='true'] .drawer,
-:root[data-calm='true'] .modal {
+:root[data-calm='true'] .modal,
+:root[data-calm='true'] .palette {
   filter: saturate(0.6);
 }
 :root[data-calm='true'][data-theme='light'] {
@@ -320,6 +321,34 @@ kbd {
 .search input,
 .why input {
   outline: none !important;
+}
+/* …but the bare editors (no container border) still need a visible keyboard focus mark */
+.note-title:focus-visible,
+.note-body:focus-visible,
+.drawer-title:focus-visible,
+.h1-input:focus-visible,
+.dump textarea:focus-visible,
+.why input:focus-visible {
+  box-shadow: 0 2px 0 0 var(--accent);
+  border-radius: 4px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.field-title {
+  font-family: var(--font);
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0;
 }
 
 /* ─── helpers ─── */
@@ -832,7 +861,7 @@ kbd {
 .badge {
   margin-left: auto;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: 0.75rem;
   border-radius: 999px;
   padding: 0 0.5rem;
@@ -2233,7 +2262,27 @@ h1 .emoji {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
+    /* decorative motion off entirely (matches Calm mode); the timer still updates */
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* very narrow phones (320px): keep every header link on screen, even with a timer running */
+@media (max-width: 380px) {
+  .mobile-top .brand-name {
+    display: none;
+  }
+  .mobile-top .row {
+    min-width: 0;
+  }
+  .mobile-top .icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+  .mobile-top .focus-pill {
+    flex-shrink: 1;
+    min-width: 0;
   }
 }

@@ -90,3 +90,55 @@ test('accounts, isolation, tokens and MCP', async () => {
   await a('/api/auth/logout', { method: 'POST' })
   assert.equal((await a('/api/state')).status, 401)
 })
+
+test('review regressions: idempotent retries, bad input, ambiguity', async () => {
+  const u = agent()
+  const login = await u('/api/auth/login', { method: 'POST', body: { email: 'b@x.com', password: 'password123' } })
+  assert.equal(login.status, 200)
+
+  // A retried batch (same ids) must not double-count focus time or duplicate tasks.
+  const batch = { ops: [
+    { type: 'addTask', args: { id: 'retry-1', now: 1, draft: { title: 'Retry me' } } },
+    { type: 'logFocus', args: { id: 'block-1', taskId: 'retry-1', minutes: 20, now: 1 } },
+  ] }
+  await u('/api/ops', { method: 'POST', body: batch })
+  const after = (await u('/api/ops', { method: 'POST', body: batch })).body.data
+  assert.equal(after.tasks.filter((t) => t.id === 'retry-1').length, 1)
+  assert.equal(after.tasks.find((t) => t.id === 'retry-1').spent, 20)
+  assert.equal(after.focusLog.filter((f) => f.id === 'block-1').length, 1)
+
+  // Unparseable Origin is treated as cross-site (403), not a server error.
+  assert.equal((await u('/api/ops', { method: 'POST', headers: { origin: 'null' }, body: { ops: [] } })).status, 403)
+
+  // An invalid timezone is sanitised instead of breaking "today".
+  const s2 = (await u('/api/ops', { method: 'POST', body: { ops: [{ type: 'updateSettings', args: { patch: { timezone: 'Mars/Olympus' } } }] } })).body.data
+  assert.equal(s2.settings.timezone, 'UTC')
+
+  const tok = (await u('/api/tokens', { method: 'POST', body: { name: 't' } })).body.token
+  const c = await mcp(tok)
+  const call = async (name, args) => c.callTool({ name, arguments: args })
+  assert.ok(JSON.parse((await call('get_today', {})).content[0].text).date)
+
+  // Ambiguous note titles are refused rather than guessed (and nothing is overwritten or duplicated).
+  await call('write_note', { title: 'Meeting Mon', body: 'one', mode: 'create' })
+  await call('write_note', { title: 'Meeting Tue', body: 'two', mode: 'create' })
+  const amb = await call('write_note', { title: 'Meeting', body: 'oops', mode: 'replace' })
+  assert.ok(amb.isError && /several notes/.test(amb.content[0].text))
+  const notes = (await u('/api/state')).body.data.notes
+  assert.equal(notes.filter((n) => n.title.startsWith('Meeting')).length, 2)
+  assert.ok(notes.every((n) => n.body !== 'oops'))
+
+  // Reopening a finished task clears its completion.
+  await call('complete_task', { task: 'Retry me' })
+  await call('update_task', { task: 'Retry me', status: 'doing' })
+  const reopened = (await u('/api/state')).body.data.tasks.find((t) => t.id === 'retry-1')
+  assert.equal(reopened.status, 'doing')
+  assert.equal(reopened.doneAt, null)
+
+  // Impossible times and dates are rejected before anything touches the calendar.
+  const bad = await call('schedule_time_block', { task: 'Retry me', start: '25:99' })
+  assert.match(bad.content[0].text, /isn't a valid time/)
+  const badDate = await call('schedule_time_block', { task: 'Retry me', start: '2026-02-31 10:00' })
+  assert.match(badDate.content[0].text, /isn't a real date/)
+  await c.close()
+})

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { NotebookPen, Settings as Cog, Sparkles, Sunset } from 'lucide-react'
 import { useStore } from './store'
-import { useRoute } from './lib/nav'
+import { useRoute, useUI } from './lib/nav'
 import { Sidebar, TabBar, FocusPill } from './components/Sidebar'
 import { CommandPalette } from './components/CommandPalette'
 import { TaskDrawer } from './components/TaskDrawer'
@@ -17,6 +17,7 @@ import { Settings } from './views/Settings'
 import { Auth } from './views/Auth'
 
 function Welcome() {
+  const syncStatus = useStore((s) => s.syncStatus)
   const finish = useStore((s) => s.finishOnboarding)
   const account = useStore((s) => s.account)
   const [name, setName] = useState(account?.name.split(' ')[0] ?? '')
@@ -53,7 +54,7 @@ function Welcome() {
             Let’s go
           </button>
         </form>
-        <p className="muted small">Everything stays private on this device.</p>
+        <p className="muted small">{syncStatus === 'local' ? 'Everything stays private on this device.' : 'Your data is stored privately in your account on this ADHDial server.'}</p>
       </div>
     </div>
   )
@@ -82,6 +83,7 @@ export default function App() {
   const route = useRoute()
   const onboarded = useStore((s) => s.onboarded)
   const syncStatus = useStore((s) => s.syncStatus)
+  const openTaskId = useUI((s) => s.openTaskId)
   useTheme()
   useFocusEngine()
 
@@ -150,7 +152,7 @@ export default function App() {
         {page}
       </main>
       <TabBar current={route.view} />
-      <TaskDrawer />
+      <TaskDrawer key={openTaskId ?? 'none'} />
       <CommandPalette />
     </div>
   )

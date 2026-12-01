@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { Download, Upload } from 'lucide-react'
 import { exportState, useStore } from '../store'
+import { useFocus } from '../lib/focus'
 import { Connections } from './Connections'
 import { AccountSection, PeopleSection } from './Account'
 
@@ -156,12 +157,18 @@ export function Settings() {
             onChange={async (e) => {
               const f = e.target.files?.[0]
               if (!f) return
+              let parsed: unknown
               try {
-                const ok = confirm('Replace everything here with this backup?') && importAll(JSON.parse(await f.text()))
-                if (ok) alert('Restored ✓')
+                parsed = JSON.parse(await f.text())
               } catch {
-                alert('That file doesn’t look like an ADHDial backup.')
+                parsed = null
               }
+              if (!confirm('Replace everything here with this backup?')) {
+                e.target.value = ''
+                return
+              }
+              useFocus.getState().reset()
+              alert(importAll(parsed) ? 'Restored ✓' : 'That file doesn’t look like an ADHDial backup. Nothing was changed.')
               e.target.value = ''
             }}
           />
@@ -171,8 +178,8 @@ export function Settings() {
           onClick={() => {
             if (confirm('Erase all your tasks, projects and notes and start fresh? Your account stays. This can’t be undone (export first!).')) {
               // Server mode: wipe the server copy too, by importing an empty, not-yet-onboarded dataset.
+              useFocus.getState().reset()
               importAll({ tasks: [], projects: [], notes: [], onboarded: false })
-              localStorage.removeItem('adhdial-focus')
               setTimeout(() => location.reload(), 1500)
             }
           }}

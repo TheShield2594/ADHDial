@@ -38,9 +38,20 @@ export function EnergyPicker({
   showHint?: boolean
   allowNone?: boolean
 }) {
+  const keys = Object.keys(ENERGY) as Energy[]
+  const focusIdx = value ? keys.indexOf(value) : 0
+  // Standard radio-group keyboard: one tab stop, arrows move and select.
+  const onKeyDown = (ev: React.KeyboardEvent<HTMLDivElement>) => {
+    const d = ev.key === 'ArrowRight' || ev.key === 'ArrowDown' ? 1 : ev.key === 'ArrowLeft' || ev.key === 'ArrowUp' ? -1 : 0
+    if (!d) return
+    ev.preventDefault()
+    const next = keys[(focusIdx + d + keys.length) % keys.length]
+    onChange(next)
+    ;(ev.currentTarget.querySelector(`[data-energy="${next}"]`) as HTMLElement | null)?.focus()
+  }
   return (
-    <div className="seg" role="radiogroup" aria-label="Energy">
-      {(Object.keys(ENERGY) as Energy[]).map((e) => {
+    <div className="seg" role="radiogroup" aria-label="Energy" onKeyDown={onKeyDown}>
+      {keys.map((e, i) => {
         const { label, hint, Icon } = ENERGY[e]
         const on = value === e
         return (
@@ -48,8 +59,11 @@ export function EnergyPicker({
             key={e}
             type="button"
             role="radio"
+            data-energy={e}
             aria-checked={on}
+            tabIndex={i === focusIdx ? 0 : -1}
             className={`seg-btn energy-${e} ${on ? 'on' : ''}`}
+            // clicking the selected option again clears it, where clearing is allowed
             onClick={() => onChange(on && allowNone ? null : e)}
           >
             <Icon size={16} />

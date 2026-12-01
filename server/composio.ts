@@ -123,25 +123,37 @@ export class CalendarBridge {
     return res.data
   }
 
-  async events(timeMin: Date, timeMax: Date): Promise<CalEvent[]> {
-    const key = `${timeMin.toISOString()}|${timeMax.toISOString()}`
+  /** Events overlapping [timeMin, timeMax). `timeZone` is the user's, used for all-day dates. */
+  async events(timeMin: Date, timeMax: Date, timeZone: string): Promise<CalEvent[]> {
+    const key = `${timeMin.toISOString()}|${timeMax.toISOString()}|${timeZone}`
     const hit = this.cache.get(key)
     if (hit && Date.now() - hit.at < 120_000) return hit.events
     const p = await this.params(LIST)
-    const data = await this.run(
-      LIST,
-      this.fit(p, [
-        [['calendarId', 'calendar_id'], 'primary'],
-        [['timeMin', 'time_min'], timeMin.toISOString()],
-        [['timeMax', 'time_max'], timeMax.toISOString()],
-        [['singleEvents', 'single_events'], true],
-        [['orderBy', 'order_by'], 'startTime'],
-        [['maxResults', 'max_results'], 100],
-      ]),
-    )
-    const events = normalizeEvents(data)
-      .filter((e) => new Date(e.end) > timeMin && new Date(e.start) < timeMax)
-      .sort((a, b) => a.start.localeCompare(b.start))
+    const base = this.fit(p, [
+      [['calendarId', 'calendar_id'], 'primary'],
+      [['timeMin', 'time_min'], timeMin.toISOString()],
+      [['timeMax', 'time_max'], timeMax.toISOString()],
+      [['singleEvents', 'single_events'], true],
+      [['orderBy', 'order_by'], 'startTime'],
+      [['maxResults', 'max_results'], 100],
+    ])
+    // Follow page tokens so a busy calendar isn't silently truncated (capped to stay polite).
+    const pages: unknown[] = []
+    let token: string | undefined
+    for (let i = 0; i < 10; i++) {
+      const data = await this.run(LIST, { ...base, ...(token ? this.fit(p, [[['pageToken', 'page_token'], token]]) : {}) })
+      pages.push(data)
+      token = findString(data, 'nextPageToken')
+      if (!token || !(p.has('pageToken') || p.has('page_token'))) break
+    }
+    // All-day events are plain dates: compare them as dates in the user's zone, not as instants.
+    const startDay = dayKeyIn(timeMin, timeZone)
+    const endDay = dayKeyIn(timeMax, timeZone) // exclusive
+    const events = normalizeEvents(pages)
+      .filter((e) =>
+        e.allDay ? e.start.slice(0, 10) < endDay && e.end.slice(0, 10) > startDay : Date.parse(e.end) > timeMin.getTime() && Date.parse(e.start) < timeMax.getTime(),
+      )
+      .sort((a, b) => Number(b.allDay) - Number(a.allDay) || Date.parse(a.start) - Date.parse(b.start))
     this.cache.set(key, { at: Date.now(), events })
     return events
   }
@@ -149,7 +161,9 @@ export class CalendarBridge {
   async createEvent(e: { title: string; start: Date; minutes: number; description?: string; timezone: string }) {
     const p = await this.params(CREATE)
     const end = new Date(e.start.getTime() + e.minutes * 60_000)
-    // Composio's create tool usually wants a local wall-clock start + a duration.
+    // Composio's Google Calendar create tool documents start_datetime as a *naive* local time
+    // interpreted in `timezone` (offsets not allowed), so when it takes a timezone we send
+    // wall-clock + zone; otherwise a full offset-bearing ISO timestamp.
     const local = wallClock(e.start, e.timezone)
     const data = await this.run(
       CREATE,
@@ -167,6 +181,20 @@ export class CalendarBridge {
     this.cache.clear()
     return data
   }
+}
+
+const dayKeyIn = (d: Date, timeZone: string) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+
+/** First string value under `key`, anywhere in a nested response. */
+function findString(v: unknown, key: string, depth = 0): string | undefined {
+  if (!v || typeof v !== 'object' || depth > 6) return undefined
+  const o = v as Record<string, unknown>
+  if (typeof o[key] === 'string' && o[key]) return o[key] as string
+  for (const x of Object.values(o)) {
+    const hit = findString(x, key, depth + 1)
+    if (hit) return hit
+  }
+  return undefined
 }
 
 /** "2026-12-01T14:30:00" in the given zone. */

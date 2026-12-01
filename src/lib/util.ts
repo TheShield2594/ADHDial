@@ -1,5 +1,5 @@
-export const uid = () =>
-  (crypto.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36)).slice(0, 12)
+/** 12 hex chars from a CSPRNG. getRandomValues works on plain-HTTP LAN addresses too (randomUUID doesn't). */
+export const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, '0')).join('')
 
 /** Local calendar date as YYYY-MM-DD (not UTC — "today" must mean her today). */
 export function dayKey(d: Date = new Date()): string {
@@ -45,4 +45,15 @@ export function greeting(): string {
 
 export function pick<T>(arr: T[]): T | undefined {
   return arr[Math.floor(Math.random() * arr.length)]
+}
+
+/**
+ * One thought per line. Strips a list marker ("- ", "* ", "• ", "1. ", "2) ") only when it's
+ * followed by a space, so "3pm call" or "2026 taxes" keep their numbers.
+ */
+export function parseLines(text: string): string[] {
+  return text
+    .split('\n')
+    .map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim())
+    .filter(Boolean)
 }

@@ -34,7 +34,7 @@ docker compose logs         # shows the first-run setup code
 ```bash
 npm install
 npm run build
-npm start                   # → http://localhost:8787, prints the setup code
+npm start                   # reads .env, → http://localhost:8787, prints the setup code
 ```
 
 **First run:** open the app and create the admin account using the **setup code** printed in the server log. Requiring the code means a stranger who finds the URL first can't claim the server. Then go to **Settings → People → Invite someone** and send her the link.
@@ -42,6 +42,8 @@ npm start                   # → http://localhost:8787, prints the setup code
 **Development** uses two terminals: `npm run dev:server` (API + MCP on :8787, localhost only) and `npm run dev` (app on :5173, which proxies to the server).
 
 To reach it from a phone and from Grok, the server needs a public HTTPS address. Put it behind something like Cloudflare Tunnel, Tailscale Funnel, Caddy, or a small VPS or Fly.io/Railway app. On the phone, open that address and choose **Add to Home Screen**.
+
+If the reverse proxy isn't on the same machine (for example, it reaches Docker over a bridge network), set `TRUST_PROXY` to the proxy's address so login rate limiting sees real client IPs.
 
 ## Accounts & data
 

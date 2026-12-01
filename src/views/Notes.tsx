@@ -176,11 +176,19 @@ function Editor({ note }: { note: Note }) {
   )
 }
 
+function safeDecode(s: string) {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
+}
+
 export function Notes({ id }: { id?: string }) {
   const notes = useStore((s) => s.notes)
   const addNote = useStore((s) => s.addNote)
   const [q, setQ] = useState('')
-  const tagFilter = id?.startsWith('tag:') ? id.slice(4) : null
+  const tagFilter = id?.startsWith('tag:') ? safeDecode(id.slice(4)).toLowerCase() : null
   const note = id && !tagFilter ? notes.find((n) => n.id === id) : undefined
 
   const allTags = useMemo(() => {

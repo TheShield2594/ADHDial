@@ -7,6 +7,7 @@ import { addDays, dayKey, fmtMinutes, greeting, pick, clockIn } from '../lib/uti
 import { ENERGY, EnergyPicker, Ring } from '../components/bits'
 import { TaskRow } from '../components/TaskRow'
 import { useCalendar, type CalEvent } from '../lib/calendar'
+import { Dialog } from '../components/Dialog'
 
 const hm = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 
@@ -37,15 +38,15 @@ function NextEvent({ events }: { events: CalEvent[] }) {
   )
 }
 
-function CalendarCard({ events }: { events: CalEvent[] }) {
-  const now = Date.now()
+function CalendarCard({ events, now, stale }: { events: CalEvent[]; now: number; stale: boolean }) {
   return (
     <section className="card">
       <h3>
         <CalendarDays size={16} /> Calendar
       </h3>
+      {stale && <p className="muted small">Couldn’t refresh your calendar just now — showing what we had.</p>}
       {events.length === 0 ? (
-        <p className="muted small">Nothing scheduled. Wide open.</p>
+        <p className="muted small">{stale ? 'No events loaded.' : 'Nothing scheduled. Wide open.'}</p>
       ) : (
         <ul className="events">
           {events.map((e) => {
@@ -134,19 +135,16 @@ function Picker({ tasks, energy, onClose }: { tasks: Task[]; energy: Energy | nu
   const [choice, setChoice] = useState<Task | undefined>(choose)
   if (!choice)
     return (
-      <div className="modal-wrap" onClick={onClose}>
-        <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <Dialog onClose={onClose}>
           <h2>Nothing on deck</h2>
           <p className="muted">Add something to today first — or enjoy the free time.</p>
           <button className="btn" onClick={onClose}>
             OK
           </button>
-        </div>
-      </div>
+      </Dialog>
     )
   return (
-    <div className="modal-wrap" onClick={onClose}>
-      <div className="modal pick" onClick={(e) => e.stopPropagation()}>
+    <Dialog onClose={onClose} className="pick">
         <p className="eyebrow">How about…</p>
         <h2>{choice.title}</h2>
         {choice.steps.find((s) => !s.done) && (
@@ -167,24 +165,40 @@ function Picker({ tasks, energy, onClose }: { tasks: Task[]; energy: Energy | nu
             <Dices size={16} /> Another
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }
 
+/** Current time that refreshes every minute and when you come back to the tab, so "today" rolls over at midnight. */
+function useNow(ms = 60_000) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const tick = () => setNow(Date.now())
+    const t = setInterval(tick, ms)
+    const vis = () => document.visibilityState === 'visible' && tick()
+    document.addEventListener('visibilitychange', vis)
+    return () => {
+      clearInterval(t)
+      document.removeEventListener('visibilitychange', vis)
+    }
+  }, [ms])
+  return now
+}
+
 export function Today() {
+  const now = useNow()
   const tasks = useStore((s) => s.tasks)
   const settings = useStore((s) => s.settings)
-  const check = useStore((s) => s.checkIns[dayKey()])
-  const lastNote = useStore((s) => s.shutdowns[addDays(dayKey(), -1)])
+  const today = dayKey(new Date(now))
+  const check = useStore((s) => s.checkIns[today])
+  const lastNote = useStore((s) => s.shutdowns[addDays(today, -1)])
   const addTask = useStore((s) => s.addTask)
   const planForToday = useStore((s) => s.planForToday)
   const unplan = useStore((s) => s.unplan)
   const openTask = useUI((s) => s.openTask)
   const [title, setTitle] = useState('')
   const [picking, setPicking] = useState(false)
-  const cal = useCalendar()
-  const today = dayKey()
+  const cal = useCalendar(today)
 
   const { big, rest, carried, doneToday, quickWins } = useMemo(() => {
     const planned = tasks.filter((t) => t.plannedFor === today && t.status !== 'done')
@@ -330,7 +344,7 @@ export function Today() {
             </div>
           </section>
 
-          {cal.available && <CalendarCard events={cal.events} />}
+          {cal.available && <CalendarCard events={cal.events} now={now} stale={cal.stale} />}
 
           {check?.energy === 'low' && quickWins.length > 0 && (
             <section className="card">

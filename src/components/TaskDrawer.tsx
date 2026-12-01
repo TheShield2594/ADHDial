@@ -8,11 +8,14 @@ import { EnergyPicker } from './bits'
 import { Checkbox } from './TaskRow'
 import { blockTime, calendarReady } from '../lib/calendar'
 
+const LENGTHS = [15, 25, 30, 45, 60, 90, 120]
+
 /** Timeboxing: put the task on the real calendar so it competes fairly with meetings. */
 function BlockTime({ title, minutes, onDone }: { title: string; minutes: number; onDone: () => void }) {
   const next = new Date(Math.ceil(Date.now() / 300_000) * 300_000 + 300_000)
   const [time, setTime] = useState(`${String(next.getHours()).padStart(2, '0')}:${String(next.getMinutes()).padStart(2, '0')}`)
-  const [mins, setMins] = useState(minutes)
+  // Snap to the nearest length the picker actually offers, so what's shown is what gets booked.
+  const [mins, setMins] = useState(() => LENGTHS.reduce((a, b) => (Math.abs(b - minutes) < Math.abs(a - minutes) ? b : a)))
   const [state, setState] = useState<'idle' | 'busy' | 'done' | string>('idle')
   return (
     <section className="field card">
@@ -20,7 +23,7 @@ function BlockTime({ title, minutes, onDone }: { title: string; minutes: number;
       <div className="row gap wrap">
         <input type="time" value={time} onChange={(e) => setTime(e.target.value)} style={{ width: 'auto' }} aria-label="Start time" />
         <select value={mins} onChange={(e) => setMins(+e.target.value)} style={{ width: 'auto' }} aria-label="Length">
-          {[15, 25, 30, 45, 60, 90, 120].map((m) => (
+          {LENGTHS.map((m) => (
             <option key={m} value={m}>
               {fmtMinutes(m)}
             </option>
@@ -61,7 +64,7 @@ export function TaskDrawer() {
   const close = useUI((s) => s.openTask)
   const task = useStore((s) => s.tasks.find((t) => t.id === id))
   const projects = useStore((s) => s.projects).filter((p) => !p.archived)
-  const { updateTask, deleteTask, addStep, toggleStep, removeStep, planForToday, unplan } = useStore()
+  const { updateTask, deleteTask, addStep, toggleStep, removeStep, planForToday, unplan, completeTask } = useStore()
   const setFocusTask = useFocus((s) => s.setTask)
   const [step, setStep] = useState('')
   const [blocking, setBlocking] = useState(false)
@@ -132,7 +135,7 @@ export function TaskDrawer() {
           )}
 
           <section className="field">
-            <label>Tiny steps</label>
+            <h3 className="field-title" id="steps-title">Tiny steps</h3>
             <p className="hint">Make the first step so small it feels silly. Starting is the hardest part.</p>
             <ul className="steps">
               {task.steps.map((s) => (
@@ -156,7 +159,7 @@ export function TaskDrawer() {
               }}
             >
               <Plus size={16} />
-              <input value={step} onChange={(e) => setStep(e.target.value)} placeholder="Add a step…" />
+              <input value={step} onChange={(e) => setStep(e.target.value)} placeholder="Add a step…" aria-label="Add a step" />
             </form>
             {task.steps.length === 0 && (
               <div className="starter">
@@ -171,17 +174,18 @@ export function TaskDrawer() {
           </section>
 
           <section className="field">
-            <label>Energy it needs</label>
+            <h3 className="field-title">Energy it needs</h3>
             <EnergyPicker value={task.energy} onChange={(e) => updateTask(task.id, { energy: e })} allowNone />
           </section>
 
           <section className="field">
-            <label>How long, honestly?</label>
+            <h3 className="field-title" id="estimate-title">How long, honestly?</h3>
             <div className="row gap wrap">
               {ESTIMATES.map((m) => (
                 <button
                   key={m}
                   className={`pill ${task.estimate === m ? 'on' : ''}`}
+                  aria-pressed={task.estimate === m}
                   onClick={() => updateTask(task.id, { estimate: task.estimate === m ? null : m })}
                 >
                   {fmtMinutes(m)}
@@ -210,7 +214,12 @@ export function TaskDrawer() {
             </section>
             <section className="field">
               <label htmlFor="status">Where is it?</label>
-              <select id="status" value={task.status} onChange={(e) => updateTask(task.id, { status: e.target.value as Status })}>
+              <select id="status" value={task.status} onChange={(e) => {
+                  const status = e.target.value as Status
+                  // "Done" goes through completion (records when, ticks steps); anything else clears it.
+                  if (status === 'done') completeTask(task.id)
+                  else updateTask(task.id, { status, doneAt: null })
+                }}>
                 <option value="inbox">Brain dump (unsorted)</option>
                 <option value="next">Up next</option>
                 <option value="doing">Doing</option>
