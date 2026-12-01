@@ -8,15 +8,17 @@ It's a self-hosted, multi-user app with no ads or tracking. Each person signs in
 
 | | |
 |---|---|
-| **Today** | A daily energy and mood check-in, a **Big 3** for the day, *Pick for me*, the total planned time as a real finish time, a gentle overload warning, and a note from yesterday-you. |
+| **Today** | A daily energy and mood check-in, a **Big 3** for the day, *Pick for me*, the total planned time as a real finish time, a gentle overload warning, and a note from yesterday-you. Drag tasks into your own order, or switch to a **timeline** that slots today's tasks between calendar events, with a "now" line and a gentle note about what won't fit. |
 | **Brain Dump** | ⌘K / Ctrl+K from anywhere. Paste a messy list and each line becomes an item. Sort later, one item at a time: Today · Up next · Someday · It's a note · Let it go. |
 | **Focus** | A visual time dial, tiny-step checklist, 2-minute wrap-up chime, thought parking lot, brown noise, focus buddy, and a "where I left off" breadcrumb. The timer keeps running on every page. |
 | **All tasks** | Every task in one place, including Someday and project-less ones. Filter by the time and energy you have right now ("I have 15 min, low battery"). |
-| **Projects** | A kanban board per project (Ideas → Up next → Doing → Done) with a *Doing* limit and a "Why this matters" banner. |
+| **Projects** | A kanban board per project (Ideas → Up next → Doing → Done) with a *Doing* limit and a "Why this matters" banner. Cards can be put in your own order within a column. |
+| **Waiting on…** | Park a task that's someone else's move ("Sam's numbers") with a check-back date. It stays out of *Pick for me* and the Big 3, and comes back to Today on that date. |
 | **Notes** | Your second brain: lightweight markdown, `[[wiki links]]`, backlinks, `#tags`, checklists and search. |
 | **Wins** | What you did, how long you focused, and your personal time-estimate multiplier. No streaks to break. |
 | **Wind Down** | An end-of-day shutdown ritual that closes open loops and leaves a note for tomorrow. |
-| **Repeats & undo** | Tasks can repeat (daily, weekdays, weekly, every 2 weeks, monthly). Tick one off and a fresh copy comes back on its next date; missed ones are skipped, never piled up. Completing or letting go of anything shows an **Undo** toast instead of an "are you sure?" box. |
+| **Weekly review** | About ten minutes, once a week: the week's wins, Someday (keep or let go), each project's why and next step, what keeps being carried, and what next week is about. An optional nudge on a day you choose; never a streak. |
+| **Repeats & undo** | Tasks can repeat (daily, weekdays, weekly, every 2 weeks, monthly, or a custom rhythm such as every 3 days or Mon + Thu). "After I finish" counts the next date from completion, for chores like watering plants. Tick one off and a fresh copy comes back on its next date; missed ones are skipped, never piled up. Completing or letting go of anything shows an **Undo** toast instead of an "are you sure?" box. |
 | **Settings** | Light, dark or auto theme, **Calm mode**, timer defaults, limits, and JSON backup and restore. |
 
 The reasoning and evidence behind each feature (including where the evidence is weak) are in **[RESEARCH.md](./RESEARCH.md)**.
@@ -85,11 +87,12 @@ For the xAI API (Remote MCP tools), use:
 | Area | Tools |
 |---|---|
 | Overview | `get_today` (check-in, Big 3, carried-over tasks, done, focus time, calendar, yesterday's note), `suggest_next` (beats decision paralysis using energy and free time), `get_wins` |
-| Tasks | `brain_dump`, `add_task`, `update_task`, `complete_task`, `delete_task`, `list_tasks`, `get_task`, `plan_today`, `reschedule`, `break_down_task`, `toggle_step`, `log_check_in` |
+| Tasks | `brain_dump`, `add_task`, `update_task`, `complete_task`, `delete_task`, `list_tasks`, `get_task`, `plan_today`, `reschedule`, `break_down_task`, `toggle_step`, `edit_step`, `reorder_tasks`, `log_check_in` |
+| Weekly review | `get_week_review`, `save_week_intentions` |
 | Projects & notes | `list_projects`, `create_project`, `search_notes`, `read_note`, `write_note` |
 | Calendar | `calendar_events`, `schedule_time_block` (puts a task on Google Calendar) |
 
-There are also two prompts: `plan_my_day` and `wind_down`. The server sends instructions telling the assistant to be brief and shame-free, capture before organizing, keep today to 3 Big tasks, break tasks into tiny physical steps, and talk in clock times. Tasks, projects and notes can be referred to by title, so "mark the dentist thing done" works. `add_task` and `update_task` take a `repeat` rule, and `complete_task` creates the next copy of a repeating task.
+There are also three prompts: `plan_my_day`, `wind_down` and `weekly_review`. The server sends instructions telling the assistant to be brief and shame-free, capture before organizing, keep today to 3 Big tasks, break tasks into tiny physical steps, and talk in clock times. Tasks, projects and notes can be referred to by title, so "mark the dentist thing done" works. `add_task` and `update_task` take a `repeat` rule (with optional `on_days` and `after_done`), `update_task` can set a task to `waiting` with `waiting_on` and `follow_up`, and `complete_task` creates the next copy of a repeating task.
 
 ## Connect your apps (Composio)
 

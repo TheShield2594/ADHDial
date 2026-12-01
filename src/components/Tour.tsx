@@ -147,6 +147,14 @@ const STEPS: Step[] = [
     how: 'Leave a note for tomorrow-you. It’ll be waiting on Today in the morning.',
   },
   {
+    view: 'review',
+    target: '.ritual > li:first-child',
+    area: 'review',
+    title: 'Weekly review: zoom out',
+    body: 'About ten minutes, once a week: look at your wins, sort Someday, check each project’s next step, and choose what next week is about.',
+    how: 'Pick a day for a gentle reminder in Settings. Skip a week whenever you like; nothing is counted.',
+  },
+  {
     view: 'settings',
     target: '[data-tour="calm"], [data-tour="appearance"]',
     area: 'settings',

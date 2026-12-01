@@ -1,16 +1,101 @@
 import { useEffect, useMemo, useState } from 'react'
-import { CalendarDays, Dices, Play, Plus, Sparkles, Star } from 'lucide-react'
+import { CalendarDays, Compass, Dices, Hourglass, List, Play, Plus, Rows3, Sparkles, Star } from 'lucide-react'
 import { getData, useStore, type Energy, type Task } from '../store'
-import { pickPool } from '../../shared/model'
+import { byOrder, pickPool, reviewWeek, weekdayOf, weekOf } from '../../shared/model'
 import { go, useUI } from '../lib/nav'
 import { useFocus } from '../lib/focus'
 import { addDays, dayKey, fmtMinutes, greeting, pick, clockIn } from '../lib/util'
 import { ENERGY, EnergyPicker, Ring } from '../components/bits'
 import { CarryPrompt, TaskRow } from '../components/TaskRow'
+import { ReorderList } from '../components/ReorderList'
+import { Timeline } from '../components/Timeline'
 import { useCalendar, type CalEvent } from '../lib/calendar'
 import { Dialog } from '../components/Dialog'
 import { useNow } from '../lib/now'
 import { PageHelp } from '../components/Tour'
+
+/** A remembered per-device choice. Storage can be blocked (private mode), so never rely on it. */
+function useLocal(key: string, initial: string): [string, (v: string) => void] {
+  const [v, setV] = useState(() => {
+    try {
+      return localStorage.getItem(key) ?? initial
+    } catch {
+      return initial
+    }
+  })
+  return [
+    v,
+    (next: string) => {
+      setV(next)
+      try {
+        localStorage.setItem(key, next)
+      } catch {
+        /* fine: it just won't be remembered */
+      }
+    },
+  ]
+}
+
+/** Waiting tasks whose follow-up day has come: "is it here yet?" — never a nag, one tap either way. */
+function FollowUps({ tasks, today }: { tasks: Task[]; today: string }) {
+  const planForToday = useStore((s) => s.planForToday)
+  const updateTask = useStore((s) => s.updateTask)
+  const openTask = useUI((s) => s.openTask)
+  if (!tasks.length) return null
+  return (
+    <section className="section">
+      <div className="section-head">
+        <h2>
+          <Hourglass size={18} className="accent" /> Time to check in
+        </h2>
+        <span className="muted small">You were waiting on these</span>
+      </div>
+      <div className="list">
+        {tasks.map((t) => (
+          <div key={t.id} className="carry">
+            <button className="linklike" onClick={() => openTask(t.id)}>
+              {t.title}
+              {t.waitingOn && <span className="muted small"> · waiting on {t.waitingOn}</span>}
+            </button>
+            <div className="row gap">
+              <button className="btn btn-sm" onClick={() => planForToday(t.id)} title="It’s ready: put it on today">
+                Ready now
+              </button>
+              <button className="btn btn-sm btn-ghost" onClick={() => updateTask(t.id, { followUp: addDays(today, 3) })} title="Check again in 3 days">
+                Still waiting
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+/** On her chosen day, a gentle offer of the weekly review. Skippable, never counted. */
+function ReviewNudge({ today }: { today: string }) {
+  const day = useStore((s) => s.settings.reviewDay)
+  // Finished counts even with nothing written, so the nudge never asks twice.
+  const done = useStore((s) => reviewWeek(today) in (s.reviews ?? {}))
+  const [skipped, setSkipped] = useLocal(`adhdial-review-skip-${reviewWeek(today)}`, '')
+  if (day == null || weekdayOf(today) !== day || done || skipped) return null
+  return (
+    <div className="letter nudge">
+      <span className="eyebrow">
+        <Compass size={14} /> Weekly review
+      </span>
+      <p>About ten minutes to look back, tidy up and choose what next week is about. Only if you feel like it.</p>
+      <div className="row gap">
+        <a className="btn btn-sm btn-primary" href="#/review">
+          Start
+        </a>
+        <button className="btn btn-sm btn-ghost" onClick={() => setSkipped('1')}>
+          Not this week
+        </button>
+      </div>
+    </div>
+  )
+}
 
 const hm = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 
@@ -183,14 +268,17 @@ export function Today() {
   const openTask = useUI((s) => s.openTask)
   const [title, setTitle] = useState('')
   const [picking, setPicking] = useState(false)
+  const [mode, setMode] = useLocal('adhdial-today-view', 'list')
   const cal = useCalendar(today)
+  const weekIntention = useStore((s) => s.reviews?.[weekOf(today)])
 
-  const { big, rest, carried, doneToday, quickWins } = useMemo(() => {
-    const planned = tasks.filter((t) => t.plannedFor === today && t.status !== 'done')
+  const { big, rest, carried, doneToday, quickWins, followUps } = useMemo(() => {
+    const planned = tasks.filter((t) => t.plannedFor === today && t.status !== 'done' && t.status !== 'waiting').sort(byOrder)
     return {
       big: planned.filter((t) => t.big),
       rest: planned.filter((t) => !t.big),
-      carried: tasks.filter((t) => t.plannedFor && t.plannedFor < today && t.status !== 'done'),
+      followUps: tasks.filter((t) => t.status === 'waiting' && t.followUp && t.followUp <= today).sort((a, b) => a.followUp!.localeCompare(b.followUp!)),
+      carried: tasks.filter((t) => t.plannedFor && t.plannedFor < today && t.status !== 'done' && t.status !== 'waiting'),
       doneToday: tasks.filter((t) => t.doneAt && dayKey(new Date(t.doneAt)) === today),
       quickWins: tasks
         .filter((t) => t.status === 'next' && t.plannedFor !== today && t.energy === 'low' && (t.estimate ?? 99) <= 15)
@@ -247,6 +335,13 @@ export function Today() {
 
       {cal.available && <NextEvent events={cal.events} />}
 
+      <ReviewNudge today={today} />
+      {weekIntention && (
+        <p className="week-intention">
+          <Compass size={15} aria-hidden="true" /> <span className="muted">This week:</span> {weekIntention}
+        </p>
+      )}
+
       {lastNote && (
         <div className="letter">
           <span className="eyebrow">💌 From yesterday-you</span>
@@ -254,8 +349,34 @@ export function Today() {
         </div>
       )}
 
+      <div className="seg today-mode" role="radiogroup" aria-label="Show today as">
+        <button role="radio" aria-checked={mode !== 'timeline'} className={`seg-btn ${mode !== 'timeline' ? 'on' : ''}`} onClick={() => setMode('list')}>
+          <List size={16} /> List
+        </button>
+        <button role="radio" aria-checked={mode === 'timeline'} className={`seg-btn ${mode === 'timeline' ? 'on' : ''}`} onClick={() => setMode('timeline')}>
+          <Rows3 size={16} /> Timeline
+        </button>
+      </div>
+
       <div className="today-grid">
         <div>
+          {mode === 'timeline' && (
+            <section className="section">
+              <div className="row gap">
+                <form className="add-row grow" onSubmit={submit}>
+                  <Plus size={18} />
+                  <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add something for today…" aria-label="Add something for today" />
+                </form>
+                <button className="btn btn-sm" onClick={() => setPicking(true)}>
+                  <Dices size={15} /> Pick for me
+                </button>
+              </div>
+              <Timeline tasks={[...big, ...rest]} events={cal.available ? cal.events : []} now={now} />
+            </section>
+          )}
+          <FollowUps tasks={followUps} today={today} />
+          {mode !== 'timeline' && (
+          <>
           <section className="section" data-tour="big3">
             <div className="section-head">
               <h2>
@@ -264,9 +385,9 @@ export function Today() {
               <span className="muted small">What actually matters today</span>
             </div>
             <div className="big-list">
-              {big.map((t) => (
-                <TaskRow key={t.id} task={t} />
-              ))}
+              <ReorderList tasks={big} label={`Big ${settings.bigLimit}`}>
+                {(t) => <TaskRow task={t} />}
+              </ReorderList>
               {Array.from({ length: emptySlots }).map((_, i) => (
                 <div key={i} className="slot">
                   <span>Empty slot — tap ☆ on a task below to promote it.</span>
@@ -284,12 +405,12 @@ export function Today() {
             </div>
             <form className="add-row" onSubmit={submit}>
               <Plus size={18} />
-              <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add something for today…" />
+              <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add something for today…" aria-label="Add something for today" />
             </form>
-            <div className="list" data-tour="today-list">
-              {rest.map((t) => (
-                <TaskRow key={t.id} task={t} />
-              ))}
+            <div data-tour="today-list">
+              <ReorderList tasks={rest} label="Also today">
+                {(t) => <TaskRow task={t} />}
+              </ReorderList>
             </div>
             {plannedMin > 0 && (
               <p className={`load ${plannedMin > 300 ? 'heavy' : ''}`}>
@@ -300,6 +421,8 @@ export function Today() {
               </p>
             )}
           </section>
+          </>
+          )}
 
           {carried.length > 0 && (
             <section className="section">

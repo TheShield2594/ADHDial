@@ -226,3 +226,100 @@ test('review fixes: DST-safe day start, time blocks, malformed op types', () => 
   const many = withTask({ title: 'Long', steps: Array.from({ length: 600 }, (_, i) => ({ id: `s${i}`, text: 'x', done: false })) }).tasks[0]
   assert.ok(parseOp({ type: 'restoreTask', args: { task: many } }).ok, 'Undo restores tasks with any number of steps')
 })
+
+const { byOrder, reviewWeek, suggestTasks, weekOf } = await import('../shared/model.ts')
+const { planTimeline, dayEnd } = await import('../src/lib/timeline.ts')
+
+test('her own order: reorder swaps places among the listed tasks only', () => {
+  let d = emptyData()
+  for (const [id, now] of [['a', 1], ['b', 2], ['c', 3], ['x', 4]]) d = run(d, { type: 'addTask', args: { id, now, draft: { title: id } } })
+  const list = (ids) => d.tasks.filter((t) => ids.includes(t.id)).sort(byOrder).map((t) => t.id)
+  assert.deepEqual(list(['a', 'b', 'c', 'x']), ['x', 'c', 'b', 'a'], 'newest on top by default')
+  d = run(d, { type: 'reorderTasks', args: { ids: ['a', 'c', 'b'] } })
+  assert.deepEqual(list(['a', 'b', 'c']), ['a', 'c', 'b'])
+  assert.deepEqual(list(['a', 'b', 'c', 'x']), ['x', 'a', 'c', 'b'], 'a task outside the list keeps its place')
+  const same = run(d, { type: 'reorderTasks', args: { ids: ['a', 'c', 'b'] } })
+  assert.ok(same.tasks.every((t, i) => t === d.tasks[i]), 'the same order again changes nothing')
+  assert.equal(normalize({ tasks: [{ id: 'old', title: 'Old', createdAt: 5 }], projects: [], notes: [] }).tasks[0].order, -5, 'old tasks get an order')
+})
+
+test('steps can be edited and moved', () => {
+  let d = withTask({ title: 'T', steps: [1, 2, 3].map((n) => ({ id: `s${n}`, text: `step ${n}`, done: false })) })
+  d = run(d, { type: 'editStep', args: { taskId: 't', stepId: 's2', text: 'two' } }, { type: 'moveStep', args: { taskId: 't', stepId: 's3', to: 0 } })
+  assert.deepEqual(d.tasks[0].steps.map((s) => s.text), ['step 3', 'step 1', 'two'])
+  d = run(d, { type: 'moveStep', args: { taskId: 't', stepId: 's3', to: 99 } })
+  assert.deepEqual(d.tasks[0].steps.map((s) => s.id), ['s1', 's2', 's3'], 'moving past the end means last')
+})
+
+test('waiting: off today, out of Pick for me, back when planned', () => {
+  let d = withTask({ title: 'Report', plannedFor: '2026-12-01', big: true })
+  d = run(d, { type: 'updateTask', args: { id: 't', patch: { status: 'waiting', waitingOn: 'Sam', followUp: '2026-12-03' } } })
+  const t = d.tasks[0]
+  assert.equal(t.plannedFor, null)
+  assert.equal(t.big, false)
+  assert.equal(t.waitingOn, 'Sam')
+  assert.equal(suggestTasks(d, '2026-12-01', null).length, 0)
+  assert.equal(pickPool(d, '2026-12-01', null).length, 0)
+  d = run(d, { type: 'planForToday', args: { id: 't', today: '2026-12-03', big: true } })
+  assert.equal(d.tasks[0].status, 'next', 'planning it means it has arrived')
+})
+
+test('custom rhythms: chosen weekdays, and counting from when it was done', () => {
+  const monThu = { every: 1, unit: 'week', days: [1, 4] }
+  assert.equal(nextOccurrence(monThu, '2026-11-30', '2026-11-30'), '2026-12-03', 'Mon → Thu')
+  assert.equal(nextOccurrence(monThu, '2026-12-03', '2026-12-03'), '2026-12-07', 'Thu → next Mon')
+  assert.equal(nextOccurrence({ ...monThu, every: 2 }, '2026-12-03', '2026-12-03'), '2026-12-14', 'every other week skips a week')
+  assert.equal(repeatLabel(monThu), 'Every Mon & Thu')
+  assert.equal(repeatLabel({ every: 2, unit: 'week', days: [0, 3, 1] }), 'Every 2 weeks on Mon, Wed & Sun')
+  assert.equal(repeatLabel({ every: 3, unit: 'day', from: 'done' }), 'Every 3 days, after I finish')
+
+  // Water plants every 3 days after I last did: done late, so the next one counts from today.
+  let d = withTask({ title: 'Water plants', plannedFor: '2026-11-28', repeat: { every: 3, unit: 'day', from: 'done' } })
+  d = run(d, { type: 'completeTask', args: { id: 't', now: 2, today: '2026-12-01', nextId: 'n' } })
+  const n = d.tasks.find((t) => t.id === 'n')
+  assert.equal(n.plannedFor, '2026-12-04')
+  assert.equal(n.repeat.from, 'done')
+  // From the schedule it would have been the 4th too here, but a bill on the 1st must stay on the 1st:
+  d = withTask({ title: 'Bill', due: '2026-11-01', repeat: { every: 1, unit: 'month' } })
+  d = run(d, { type: 'completeTask', args: { id: 't', now: 2, today: '2026-11-05', nextId: 'n' } })
+  assert.equal(d.tasks.find((t) => t.id === 'n').due, '2026-12-01')
+  // Weekday rules survive the copy.
+  d = withTask({ title: 'Gym', plannedFor: '2026-11-30', repeat: monThu })
+  d = run(d, { type: 'completeTask', args: { id: 't', now: 2, today: '2026-11-30', nextId: 'n' } })
+  assert.deepEqual(d.tasks.find((t) => t.id === 'n').repeat.days, [1, 4])
+  assert.equal(d.tasks.find((t) => t.id === 'n').plannedFor, '2026-12-03')
+})
+
+test('weekly review: filed under the week it is for', () => {
+  assert.equal(weekOf('2026-12-03'), '2026-11-30')
+  assert.equal(reviewWeek('2026-12-01'), '2026-11-30', 'Tuesday: this week')
+  assert.equal(reviewWeek('2026-12-06'), '2026-12-07', 'Sunday: the coming week')
+  const d = run(emptyData(), { type: 'saveReview', args: { week: '2026-12-09', text: 'Slides' } })
+  assert.deepEqual(d.reviews, { '2026-12-07': 'Slides' })
+  assert.deepEqual(normalize({ ...d, reviews: { bad: 1, '2026-12-07': 'Slides' } }).reviews, { '2026-12-07': 'Slides' })
+})
+
+test('timeline: tasks fill the gaps between events, in order, and say what will not fit', () => {
+  const at = (h, m = 0) => new Date(2026, 11, 1, h, m).getTime()
+  const iso = (h, m = 0) => new Date(at(h, m)).toISOString()
+  const task = (id, estimate, title = id) => ({ id, title, estimate, spent: 0 })
+  const events = [
+    { id: 'e1', title: 'Standup', start: iso(9, 30), end: iso(10), allDay: false },
+    { id: 'e2', title: '🎯 Blocked one', start: iso(13), end: iso(14), allDay: false },
+  ]
+  const { slots, busy, overflow } = planTimeline(
+    [task('a', 20), task('b', 45), task('c', null), task('blk', 30, 'Blocked one'), task('huge', 600)],
+    events,
+    at(9, 2),
+    at(18),
+  )
+  const when = Object.fromEntries(slots.map((s) => [s.task.id, [new Date(s.start).getHours(), new Date(s.start).getMinutes()]]))
+  assert.deepEqual(when.a, [9, 5], 'starts at the next 5 minutes')
+  assert.deepEqual(when.b, [10, 0], 'too long for the gap before standup, so after it')
+  assert.deepEqual(when.c, [10, 45])
+  assert.equal(slots.find((s) => s.task.id === 'c').guessed, true)
+  assert.deepEqual(when.blk, [13, 0], 'a time block from ADHDial holds its own task')
+  assert.deepEqual(busy.map((b) => b.id), ['e1'])
+  assert.deepEqual(overflow.map((t) => t.id), ['huge'])
+  assert.equal(dayEnd(at(1), 18, 4), new Date(2026, 10, 30, 18).getTime(), 'before the day starts, it is still last night')
+})

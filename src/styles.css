@@ -42,6 +42,8 @@
 
   --logo-tile: var(--accent-strong);
   --logo-arc: #b4d5be;
+  --logo-ring: rgb(255 255 255 / 0.18);
+  --logo-dot: #f3f5f4;
   --shadow: 0 1px 2px rgb(45 58 69 / 0.04), 0 4px 14px rgb(45 58 69 / 0.06);
   --shadow-lg: 0 12px 44px rgb(45 58 69 / 0.16);
   --r: 14px;
@@ -217,7 +219,21 @@
   flex: 1;
   height: 18px;
   border-radius: 4px;
+  background: var(--sw);
 }
+/* Settings swatches preview each scheme, whatever scheme is on now (background, accent, done, text) */
+.swatches[data-swatch='ocean'] i:nth-child(1) { --sw: #f1f3f2; }
+.swatches[data-swatch='ocean'] i:nth-child(2) { --sw: #5b88b4; }
+.swatches[data-swatch='ocean'] i:nth-child(3) { --sw: #6e9f82; }
+.swatches[data-swatch='ocean'] i:nth-child(4) { --sw: #2d3a45; }
+.swatches[data-swatch='sand'] i:nth-child(1) { --sw: #f3f0e9; }
+.swatches[data-swatch='sand'] i:nth-child(2) { --sw: #5f87a5; }
+.swatches[data-swatch='sand'] i:nth-child(3) { --sw: #6e9f82; }
+.swatches[data-swatch='sand'] i:nth-child(4) { --sw: #39352f; }
+.swatches[data-swatch='lavender'] i:nth-child(1) { --sw: #f1f3f2; }
+.swatches[data-swatch='lavender'] i:nth-child(2) { --sw: #7f79b0; }
+.swatches[data-swatch='lavender'] i:nth-child(3) { --sw: #6e9f82; }
+.swatches[data-swatch='lavender'] i:nth-child(4) { --sw: #2d3a45; }
 
 * {
   box-sizing: border-box;
@@ -2351,6 +2367,269 @@ h1 .emoji {
   .note-title {
     font-size: 1.7rem;
   }
+}
+
+/* ─── her own order: grip to drag, ↑ ↓ to nudge ─── */
+.reorder-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.2rem;
+  border-radius: var(--r);
+}
+.reorder-body {
+  flex: 1;
+  min-width: 0;
+}
+.reorder-tools {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 0.55rem;
+}
+.grip {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: grab;
+  /* a finger on the grip drags the row instead of scrolling the page */
+  touch-action: none;
+  user-select: none;
+}
+.grip:hover,
+.grip[aria-expanded='true'] {
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.grip:active {
+  cursor: grabbing;
+}
+.reorder-arrows {
+  display: flex;
+  flex-direction: column;
+}
+.reorder-item.dragging {
+  opacity: 0.55;
+}
+.reorder-item.drop-before {
+  box-shadow: 0 -3px 0 var(--accent);
+}
+.reorder-item.drop-after {
+  box-shadow: 0 3px 0 var(--accent);
+}
+.card-move label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.card-order {
+  display: flex;
+}
+
+/* ─── steps: edit in place, move up and down ─── */
+.steps li > input[type='checkbox'] {
+  flex-shrink: 0;
+}
+.step-text {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 0.25rem 0.4rem;
+  font: inherit;
+  color: inherit;
+}
+.step-text:hover {
+  border-color: var(--line);
+}
+.step-text:focus {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+.steps li.done .step-text {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.step-move {
+  display: flex;
+}
+
+/* ─── repeats: custom rhythm ─── */
+.repeat-custom {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.num-input {
+  width: 4.5rem;
+}
+.small-toggle {
+  font-size: 0.9rem;
+}
+
+/* ─── Today: list or timeline ─── */
+.today-mode {
+  align-self: flex-start;
+  width: auto;
+}
+.today-mode .seg-btn {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 0.4rem 0.85rem;
+}
+.field > label.toggle {
+  font-weight: 400;
+}
+.week-intention {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  font-size: 0.95rem;
+}
+.week-intention svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.letter.nudge {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.letter.nudge .eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.timeline-card {
+  display: grid;
+  gap: 0.75rem;
+}
+.timeline {
+  position: relative;
+  margin-left: 3.6rem;
+}
+.tl-hour {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--line);
+}
+.tl-hour span {
+  position: absolute;
+  left: -3.6rem;
+  top: -0.6em;
+  width: 3.2rem;
+  text-align: right;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.tl-item {
+  position: absolute;
+  left: 0.4rem;
+  right: 0.2rem;
+  display: flex;
+  align-items: baseline;
+  gap: 0 0.5rem;
+  padding: 0.15rem 0.6rem;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  font-size: 0.85rem;
+}
+.tl-event {
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+}
+.tl-task {
+  background: var(--e-soft, var(--accent-soft));
+  border-left: 4px solid var(--e, var(--accent));
+  color: var(--text);
+  cursor: pointer;
+  z-index: 1;
+}
+.tl-task.is-big .tl-title {
+  font-weight: 700;
+}
+.tl-task.blocked {
+  border-style: solid;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.tl-time {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.tl-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tl-block-btn {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 0 0.5rem;
+  font-size: 0.75rem;
+}
+.tl-now {
+  position: absolute;
+  left: -0.4rem;
+  right: 0;
+  border-top: 2px solid var(--accent);
+  z-index: 2;
+  pointer-events: none;
+}
+.tl-now span {
+  position: absolute;
+  left: -3.2rem;
+  width: 2.8rem;
+  text-align: right;
+  top: -0.65em;
+  background: var(--surface);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--accent-ink);
+}
+.tl-overflow {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--r-sm);
+  background: var(--warn-soft);
+}
+.tl-overflow p {
+  margin: 0;
+}
+
+/* ─── weekly review ─── */
+.review-projects {
+  display: grid;
+  gap: 0.75rem;
+}
+.review-project {
+  display: grid;
+  gap: 0.5rem;
+}
+.review-project > a {
+  color: inherit;
+  text-decoration: none;
+}
+.review-project p {
+  margin: 0;
+}
+.review-project .btn {
+  justify-self: start;
 }
 
 @media (prefers-reduced-motion: reduce) {

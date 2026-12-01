@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Archive, ArrowLeft, Plus, Trash2 } from 'lucide-react'
-import { projectColor } from '../../shared/model'
+import { Archive, ArrowLeft, ChevronDown, ChevronUp, Plus, Trash2 } from 'lucide-react'
+import { byOrder, projectColor } from '../../shared/model'
 import { useStore, type Project, type Status, type Task } from '../store'
 import { go } from '../lib/nav'
 import { Empty, Ring } from '../components/bits'
 import { TaskRow } from '../components/TaskRow'
+import { moved, placed } from '../lib/order'
 import { PageHelp } from '../components/Tour'
 import { deleteProject, setTaskStatus } from '../lib/undo'
 
@@ -17,8 +18,14 @@ const COLUMNS: { status: Status; label: string; hint: string }[] = [
   { status: 'done', label: 'Done', hint: 'Look at you go' },
 ]
 
-/** The column a task shows in (brain-dump items wait in "Up next"). */
-const columnOf = (t: Task): Status => (t.status === 'inbox' ? 'next' : t.status)
+/** The column a task shows in (brain-dump and waiting items sit in "Up next"). */
+const columnOf = (t: Task): Status => (t.status === 'inbox' || t.status === 'waiting' ? 'next' : t.status)
+
+/** A column's cards: her own order, except Done, which is newest first. */
+function cardsIn(tasks: Task[], projectId: string, s: Status): Task[] {
+  const mine = tasks.filter((t) => t.projectId === projectId && columnOf(t) === s)
+  return s === 'done' ? mine.sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)) : mine.sort(byOrder)
+}
 
 type Drag = { id: string; x: number; y: number }
 type Pending = { id: string; pointerId: number; x: number; y: number; touch: boolean; timer?: number; active: boolean }
@@ -27,7 +34,7 @@ type Pending = { id: string; pointerId: number; x: number; y: number; touch: boo
  * Drag cards with pointer events, so mouse, pen and touch all work. A mouse drag starts after a
  * small move; on touch, press and hold a card for a moment (a quick swipe still scrolls).
  */
-function useCardDrag(onDrop: (id: string, to: Status) => void) {
+function useCardDrag(onDrop: (id: string, to: Status, before: string | null) => void) {
   const [drag, setDrag] = useState<Drag | null>(null)
   const [over, setOver] = useState<Status | null>(null)
   const pending = useRef<Pending | null>(null)
@@ -37,6 +44,15 @@ function useCardDrag(onDrop: (id: string, to: Status) => void) {
   dropRef.current = onDrop
 
   useEffect(() => {
+    /** The card the dropped one lands above (null = the end of the column). */
+    const cardBefore = (column: Status, y: number, id: string): string | null => {
+      const cards = [...document.querySelectorAll<HTMLElement>(`[data-column="${column}"] [data-card]`)].filter((el) => el.dataset.card !== id)
+      for (const el of cards) {
+        const r = el.getBoundingClientRect()
+        if (y < r.top + r.height / 2) return el.dataset.card!
+      }
+      return null
+    }
     const columnAt = (x: number, y: number) => (document.elementFromPoint(x, y)?.closest('[data-column]') as HTMLElement | null)?.dataset.column as Status | undefined
     const activate = (x: number, y: number) => {
       const p = pending.current
@@ -74,7 +90,7 @@ function useCardDrag(onDrop: (id: string, to: Status) => void) {
         swallowClick.current = true
         window.setTimeout(() => (swallowClick.current = false), 0)
         const to = columnAt(e.clientX, e.clientY)
-        if (to) dropRef.current(p.id, to)
+        if (to) dropRef.current(p.id, to, cardBefore(to, e.clientY, p.id))
       }
       end()
     }
@@ -159,20 +175,26 @@ function NewProject({ onDone }: { onDone: () => void }) {
 function Board({ project }: { project: Project }) {
   const allTasks = useStore((s) => s.tasks)
   const settings = useStore((s) => s.settings)
-  const { addTask, updateProject } = useStore()
-  const { drag, over, cardProps } = useCardDrag((id, to) => {
+  const { addTask, updateProject, reorderTasks } = useStore()
+  const { drag, over, cardProps } = useCardDrag((id, to, before) => {
     const t = useStore.getState().tasks.find((x) => x.id === id)
-    if (t && columnOf(t) !== to) setTaskStatus(id, to)
+    if (!t) return
+    if (columnOf(t) !== to) setTaskStatus(id, to)
+    // Where it was dropped within the column is where it stays (Done keeps newest first).
+    if (to === 'done') return
+    const ids = cardsIn(useStore.getState().tasks, project.id, to).map((x) => x.id)
+    const next = placed(ids, id, before)
+    if (next.join() !== ids.join()) reorderTasks(next)
   })
+  const nudge = (s: Status, id: string, delta: number) => {
+    const next = moved(cardsIn(useStore.getState().tasks, project.id, s).map((x) => x.id), id, delta)
+    if (next) reorderTasks(next)
+  }
   const [adding, setAdding] = useState<Status | null>(null)
   const [title, setTitle] = useState('')
   const tasks = allTasks.filter((t) => t.projectId === project.id)
 
-  const col = (s: Status): Task[] => {
-    if (s === 'next') return tasks.filter((t) => t.status === 'next' || t.status === 'inbox')
-    if (s === 'done') return tasks.filter((t) => t.status === 'done').sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0))
-    return tasks.filter((t) => t.status === s)
-  }
+  const col = (s: Status): Task[] => cardsIn(allTasks, project.id, s)
   const done = tasks.filter((t) => t.status === 'done').length
 
   return (
@@ -236,19 +258,36 @@ function Board({ project }: { project: Project }) {
               </header>
               <p className="muted small">{overLimit ? 'Too many plates spinning — finish or park one?' : c.hint}</p>
               <div className="col-items">
-                {items.slice(0, c.status === 'done' ? 12 : undefined).map((t) => (
-                  <div key={t.id} className={`board-card ${drag?.id === t.id ? 'dragging' : ''}`} {...cardProps(t.id)}>
+                {items.slice(0, c.status === 'done' ? 12 : undefined).map((t, i) => (
+                  <div key={t.id} data-card={t.id} className={`board-card ${drag?.id === t.id ? 'dragging' : ''}`} {...cardProps(t.id)}>
                     <TaskRow task={t} showPlan hideProject />
-                    <label className="card-move">
-                      <span>Move to</span>
-                      <select value={columnOf(t)} onChange={(e) => setTaskStatus(t.id, e.target.value as Status)} aria-label={`Move “${t.title}” to`}>
-                        {COLUMNS.map((o) => (
-                          <option key={o.status} value={o.status}>
-                            {o.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <div className="card-move">
+                      <label>
+                        <span>Move to</span>
+                        <select value={columnOf(t)} onChange={(e) => setTaskStatus(t.id, e.target.value as Status)} aria-label={`Move “${t.title}” to`}>
+                          {COLUMNS.map((o) => (
+                            <option key={o.status} value={o.status}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {c.status !== 'done' && items.length > 1 && (
+                        <span className="card-order">
+                          <button className="icon-btn subtle" aria-label={`Move “${t.title}” up`} disabled={i === 0} onClick={() => nudge(c.status, t.id, -1)}>
+                            <ChevronUp size={15} />
+                          </button>
+                          <button
+                            className="icon-btn subtle"
+                            aria-label={`Move “${t.title}” down`}
+                            disabled={i === items.length - 1}
+                            onClick={() => nudge(c.status, t.id, 1)}
+                          >
+                            <ChevronDown size={15} />
+                          </button>
+                        </span>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -279,7 +318,9 @@ function Board({ project }: { project: Project }) {
           {tasks.find((t) => t.id === drag.id)?.title}
         </div>
       )}
-      <p className="muted small center">Drag a card to another column (on a touch screen, press and hold it first), or use its “Move to” menu.</p>
+      <p className="muted small center">
+        Drag a card to another column or up and down within one (on a touch screen, press and hold it first), or use its “Move to” menu and arrows.
+      </p>
     </div>
   )
 }
@@ -320,7 +361,7 @@ export function Projects({ id }: { id?: string }) {
             const pt = tasks.filter((t) => t.projectId === p.id)
             const d = pt.filter((t) => t.status === 'done').length
             const doing = pt.filter((t) => t.status === 'doing').length
-            const next = pt.filter((t) => t.status === 'next' || t.status === 'inbox').length
+            const next = pt.filter((t) => t.status === 'next' || t.status === 'inbox' || t.status === 'waiting').length
             return (
               <a key={p.id} href={`#/projects/${p.id}`} className="project-card" style={{ ['--c' as string]: projectColor(p.color) }}>
                 <div className="row between">

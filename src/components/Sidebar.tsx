@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Cloud, CloudOff, FolderKanban, HardDrive, RefreshCw, Inbox, ListTodo, NotebookPen, Settings, Sparkles, Sun, Sunset, Timer, Zap } from 'lucide-react'
+import { Cloud, CloudOff, Compass, FolderKanban, HardDrive, RefreshCw, Inbox, ListTodo, NotebookPen, Settings, Sparkles, Sun, Sunset, Timer, Zap } from 'lucide-react'
 import { useStore } from '../store'
 import { go, useUI, type View } from '../lib/nav'
 import { fmtClock, remainingMs, useFocus } from '../lib/focus'
@@ -14,6 +14,7 @@ const ITEMS: { view: View; label: string; Icon: typeof Sun }[] = [
   { view: 'notes', label: 'Notes', Icon: NotebookPen },
   { view: 'wins', label: 'Wins', Icon: Sparkles },
   { view: 'winddown', label: 'Wind Down', Icon: Sunset },
+  { view: 'review', label: 'Weekly review', Icon: Compass },
 ]
 
 export function FocusPill() {

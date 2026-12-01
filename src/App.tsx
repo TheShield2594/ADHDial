@@ -14,6 +14,7 @@ import { Tasks } from './views/Tasks'
 import { Notes } from './views/Notes'
 import { Wins } from './views/Wins'
 import { WindDown } from './views/WindDown'
+import { Review } from './views/Review'
 import { Settings } from './views/Settings'
 import { Auth } from './views/Auth'
 import { Tour } from './components/Tour'
@@ -77,8 +78,9 @@ function useTheme() {
       root.dataset.theme = dark ? 'dark' : 'light'
       root.dataset.calm = calm ? 'true' : 'false'
       root.dataset.scheme = scheme ?? 'ocean'
+      // The browser bar matches the page; the tokens are the only source of colour.
       const bg = getComputedStyle(root).getPropertyValue('--bg').trim()
-      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg || (dark ? '#1A2026' : '#F1F3F2'))
+      if (bg) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg)
     }
     apply()
     const mq = matchMedia('(prefers-color-scheme: dark)')
@@ -125,6 +127,9 @@ export default function App() {
       break
     case 'winddown':
       page = <WindDown />
+      break
+    case 'review':
+      page = <Review />
       break
     case 'settings':
       page = <Settings />

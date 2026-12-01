@@ -22,6 +22,8 @@ const repeat = z.object({
   every: z.number().finite().min(1).max(365),
   unit: z.enum(REPEAT_UNITS as [Repeat['unit'], ...Repeat['unit'][]]),
   day: z.number().int().min(1).max(31).optional(),
+  days: z.array(z.number().int().min(0).max(6)).max(7).optional(),
+  from: z.literal('done').optional(),
   next: z.string().optional(),
 })
 
@@ -44,6 +46,9 @@ const taskFields = {
   doneAt: time.nullable(),
   source: source.nullable(),
   repeat: repeat.nullable(),
+  order: z.number().finite(),
+  waitingOn: text,
+  followUp: day.nullable(),
 }
 const taskPatch = z.object(taskFields).partial()
 const draft = taskPatch.extend({ title: text })
@@ -75,6 +80,8 @@ const settingsPatch = z
     name: z.string().max(200),
     timezone: z.string().max(100),
     dayStartsAt: z.number().int().min(0).max(12),
+    dayEndsAt: z.number().int().min(12).max(24),
+    reviewDay: z.number().int().min(0).max(6).nullable(),
   })
   .partial()
 
@@ -94,6 +101,9 @@ export const opArgs: { [K in OpType]: z.ZodType } = {
   toggleStep: z.object({ taskId: id, stepId: id }),
   addStep: z.object({ taskId: id, id, text }),
   removeStep: z.object({ taskId: id, stepId: id }),
+  editStep: z.object({ taskId: id, stepId: id, text }),
+  moveStep: z.object({ taskId: id, stepId: id, to: z.number().int().min(0).max(10_000) }),
+  reorderTasks: z.object({ ids: z.array(id).max(10_000) }),
   planForToday: z.object({ id, today: day, big: z.boolean().optional(), asOf: day.optional() }),
   unplan: z.object({ id }),
   rollOver: z.object({ id, today: day }),
@@ -112,6 +122,7 @@ export const opArgs: { [K in OpType]: z.ZodType } = {
   checkIn: z.object({ day, checkIn }),
   logFocus: z.object({ id, taskId: id.nullable(), minutes: z.number().finite().min(0).max(1440), now: time }),
   saveShutdown: z.object({ day, text }),
+  saveReview: z.object({ week: day, text }),
   updateSettings: z.object({ patch: settingsPatch }),
   finishOnboarding: z.object({ name: z.string().max(200) }),
   hideExternal: z.object({ key: z.string().min(1).max(1000) }),
