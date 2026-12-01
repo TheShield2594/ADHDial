@@ -2,13 +2,14 @@ import { useMemo } from 'react'
 import { useStore } from '../store'
 import { addDays, dayKey, fmtMinutes, prettyDay } from '../lib/util'
 import { Empty } from '../components/bits'
+import { useNow } from '../lib/now'
 import { TaskRow } from '../components/TaskRow'
 
 export function Wins() {
   const tasks = useStore((s) => s.tasks)
   const focusLog = useStore((s) => s.focusLog)
   const checkIns = useStore((s) => s.checkIns)
-  const today = dayKey()
+  const today = dayKey(new Date(useNow()))
 
   const data = useMemo(() => {
     const done = tasks.filter((t) => t.doneAt).sort((a, b) => b.doneAt! - a.doneAt!)

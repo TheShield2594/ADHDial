@@ -5,7 +5,10 @@ import { VitePWA } from 'vite-plugin-pwa'
 export default defineConfig({
   server: {
     // `npm run dev:server` in another terminal → the app talks to the real server
-    proxy: { '/api': 'http://127.0.0.1:8787', '/mcp': 'http://127.0.0.1:8787' },
+    proxy: {
+      '/api': `http://127.0.0.1:${process.env.PORT ?? 8787}`,
+      '/mcp': `http://127.0.0.1:${process.env.PORT ?? 8787}`,
+    },
   },
   plugins: [
     react(),

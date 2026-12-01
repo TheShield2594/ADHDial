@@ -104,19 +104,20 @@ export function WindDown() {
         <li>
           <h2>Empty your head</h2>
           <p className="muted small">Anything still buzzing? One per line → Brain Dump. Deal with it tomorrow.</p>
-          <textarea rows={3} value={dump} onChange={(e) => setDump(e.target.value)} placeholder="…" />
+          <textarea rows={3} value={dump} onChange={(e) => setDump(e.target.value)} placeholder="…" aria-label="Anything still on your mind, one per line" />
         </li>
 
         <li>
           <h2>A note to tomorrow-you</h2>
-          <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. “Start with the email to Sam — it’s quick and unblocks everything.”" />
+          <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} aria-label="A note to tomorrow-you" placeholder="e.g. “Start with the email to Sam — it’s quick and unblocks everything.”" />
         </li>
       </ol>
 
       <button
         className="btn btn-primary btn-lg btn-block"
         onClick={() => {
-          parseLines(dump).forEach((title) => addTask({ title, status: 'inbox' }))
+          // new tasks go on top, so add in reverse to keep the order she typed
+          parseLines(dump).reverse().forEach((title) => addTask({ title, status: 'inbox' }))
           saveShutdown(note.trim())
           celebrate()
           setDone(true)
