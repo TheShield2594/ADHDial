@@ -251,3 +251,48 @@ async function signIn(email) {
   const r = await fetch(`${B}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'password123' }) })
   return { sid: r.headers.get('set-cookie').split(';')[0].split('=')[1] }
 }
+
+test('order, waiting, custom repeats and weekly reviews survive the database and work over MCP', async () => {
+  const a = agent()
+  assert.equal((await a('/api/auth/login', { method: 'POST', body: { email: 'a@x.com', password: 'password123' } })).status, 200)
+  const ops = (...list) => a('/api/ops', { method: 'POST', body: { ops: list } })
+  await ops(
+    { type: 'addTask', args: { id: 'o1', now: 10, draft: { title: 'Order one', status: 'next' } } },
+    { type: 'addTask', args: { id: 'o2', now: 11, draft: { title: 'Order two', status: 'next' } } },
+    { type: 'reorderTasks', args: { ids: ['o1', 'o2'] } },
+    { type: 'updateTask', args: { id: 'o2', patch: { status: 'waiting', waitingOn: 'Sam', followUp: '2026-12-03' } } },
+    { type: 'saveReview', args: { week: '2025-06-04', text: 'Slides' } },
+  )
+  assert.equal((await ops({ type: 'updateTask', args: { id: 'o1', patch: { repeat: { every: 1, unit: 'week', days: [9] } } } })).status, 400, 'a weekday out of range is refused')
+
+  const tok = (await a('/api/tokens', { method: 'POST', body: { name: 'new' } })).body.token
+  const c = await mcp(tok)
+  const call = async (name, args) => {
+    const r = await c.callTool({ name, arguments: args })
+    assert.ok(!r.isError, r.content[0].text)
+    return r.content[0].text
+  }
+  await call('update_task', { task: 'Order one', repeat: { unit: 'week', on_days: ['mon', 'thu'], after_done: true } })
+  await call('reorder_tasks', { tasks: ['Order two', 'Order one'] })
+  await call('break_down_task', { task: 'Order one', steps: ['first', 'second'] })
+  await call('edit_step', { task: 'Order one', step: 'second', text: 'Second, edited', position: 1 })
+  const review = JSON.parse(await call('get_week_review', {}))
+  assert.ok(review.waiting.some((t) => t.title === 'Order two' && t.waiting_on === 'Sam'))
+  assert.match(await call('save_week_intentions', { text: 'Rest' }), /Saved/)
+  const prompts = await c.listPrompts()
+  assert.ok(prompts.prompts.some((p) => p.name === 'weekly_review'))
+  await c.close()
+
+  // A fresh server process reads it all back from SQLite, not just from its memory cache.
+  const db = new DatabaseSync(path.join(dir, 'adhdial.db'))
+  const rows = Object.fromEntries(db.prepare("SELECT id, sort_order, waiting_on, follow_up, status, repeat, steps FROM tasks WHERE id IN ('o1','o2')").all().map((r) => [r.id, r]))
+  assert.ok(rows.o2.sort_order < rows.o1.sort_order, 'reordered over MCP')
+  assert.equal(rows.o2.status, 'waiting')
+  assert.equal(rows.o2.waiting_on, 'Sam')
+  assert.equal(rows.o2.follow_up, '2026-12-03')
+  assert.deepEqual(JSON.parse(rows.o1.repeat), { every: 1, unit: 'week', days: [1, 4], from: 'done' })
+  assert.deepEqual(JSON.parse(rows.o1.steps).map((s) => s.text), ['Second, edited', 'first'])
+  assert.equal(db.prepare("SELECT text FROM reviews WHERE week = '2025-06-02'").get().text, 'Slides', 'filed under its Monday')
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM reviews WHERE text = 'Rest'").get().n, 1)
+  db.close()
+})

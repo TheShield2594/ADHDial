@@ -130,6 +130,9 @@ export function WindDown() {
       >
         <Moon size={18} /> Shut down for the day
       </button>
+      <p className="muted small center">
+        End of the week? The <a href="#/review">weekly review</a> zooms out a little further.
+      </p>
     </div>
   )
 }

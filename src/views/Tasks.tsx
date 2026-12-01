@@ -19,6 +19,7 @@ const TIMES: { label: string; min: number | null }[] = [
 const GROUPS: { status: Status; label: string; hint: string; open: boolean }[] = [
   { status: 'doing', label: 'Doing', hint: 'Already started', open: true },
   { status: 'next', label: 'Up next', hint: 'Ready when you are', open: true },
+  { status: 'waiting', label: 'Waiting on…', hint: 'Someone else’s move', open: true },
   { status: 'someday', label: 'Someday / maybe', hint: 'Parked, not forgotten', open: true },
   { status: 'inbox', label: 'Brain dump', hint: 'Not sorted yet', open: false },
   { status: 'done', label: 'Done', hint: 'Newest first', open: false },
@@ -43,7 +44,7 @@ export function Tasks() {
   const groups = useMemo(() => {
     const lq = q.trim().toLowerCase()
     const match = (t: Task) =>
-      (!lq || t.title.toLowerCase().includes(lq) || t.notes.toLowerCase().includes(lq)) &&
+      (!lq || t.title.toLowerCase().includes(lq) || t.notes.toLowerCase().includes(lq) || t.waitingOn.toLowerCase().includes(lq)) &&
       (!energy || t.energy === energy) &&
       (minutes == null || t.estimate == null || t.estimate - t.spent <= minutes) &&
       (!project || (project === 'none' ? !t.projectId : t.projectId === project))
@@ -54,9 +55,12 @@ export function Tasks() {
       return x[0] - y[0] || x[1].localeCompare(y[1]) || x[2] - y[2]
     }
     const shown = tasks.filter(match)
+    const byDone = (a: Task, b: Task) => (b.doneAt ?? 0) - (a.doneAt ?? 0)
+    // Waiting: the soonest check-back first; ones with no date after.
+    const byFollowUp = (a: Task, b: Task) => (a.followUp ?? '9999-99-99').localeCompare(b.followUp ?? '9999-99-99') || order(a, b)
     return GROUPS.map((g) => ({
       ...g,
-      items: shown.filter((t) => t.status === g.status).sort(g.status === 'done' ? (a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0) : order),
+      items: shown.filter((t) => t.status === g.status).sort(g.status === 'done' ? byDone : g.status === 'waiting' ? byFollowUp : order),
     }))
   }, [tasks, q, energy, minutes, project, today])
 

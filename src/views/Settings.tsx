@@ -7,14 +7,18 @@ import { Connections } from './Connections'
 import { AccountSection, PeopleSection } from './Account'
 import { PageHelp } from '../components/Tour'
 
+// Each swatch shows another scheme, so its colours live in styles.css next to that scheme's tokens.
 const SCHEMES = [
-  { id: 'ocean' as const, name: 'Ocean', hint: 'Soft blue, cool & calm', swatches: ['#F1F3F2', '#5B88B4', '#6E9F82', '#2D3A45'] },
-  { id: 'sand' as const, name: 'Sand', hint: 'Warm paper, slate blue', swatches: ['#F3F0E9', '#5F87A5', '#6E9F82', '#39352F'] },
-  { id: 'lavender' as const, name: 'Lavender', hint: 'Dusty violet, quiet', swatches: ['#F1F3F2', '#7F79B0', '#6E9F82', '#2D3A45'] },
+  { id: 'ocean' as const, name: 'Ocean', hint: 'Soft blue, cool & calm' },
+  { id: 'sand' as const, name: 'Sand', hint: 'Warm paper, slate blue' },
+  { id: 'lavender' as const, name: 'Lavender', hint: 'Dusty violet, quiet' },
 ]
 
 const DAY_STARTS = Array.from({ length: 13 }, (_, h) => h)
-const hourLabel = (h: number) => (h === 0 ? 'Midnight' : h === 12 ? 'Noon' : new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric' }))
+const DAY_ENDS = Array.from({ length: 13 }, (_, h) => h + 12)
+const hourLabel = (h: number) =>
+  h === 0 || h === 24 ? 'Midnight' : h === 12 ? 'Noon' : new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric' })
+const WEEKDAYS = [1, 2, 3, 4, 5, 6, 0].map((d) => ({ d, name: new Date(2024, 0, 7 + d).toLocaleDateString(undefined, { weekday: 'long' }) }))
 
 export function Settings() {
   const settings = useStore((s) => s.settings)
@@ -61,10 +65,11 @@ export function Settings() {
                 className={`scheme ${settings.scheme === sc.id ? 'on' : ''}`}
                 onClick={() => update({ scheme: sc.id })}
               >
-                <span className="swatches" aria-hidden="true">
-                  {sc.swatches.map((c) => (
-                    <i key={c} style={{ background: c }} />
-                  ))}
+                <span className="swatches" data-swatch={sc.id} aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                  <i />
                 </span>
                 {sc.name}
                 <small className="muted">{sc.hint}</small>
@@ -148,6 +153,33 @@ export function Settings() {
               ))}
             </select>
             <small id="day-start-hint" className="muted">Up late? Until then it still counts as the day before, so your wind-down, wins and check-in stay together.</small>
+          </label>
+          <label className="field">
+            <span>Plan my day until</span>
+            <select value={settings.dayEndsAt} onChange={(e) => update({ dayEndsAt: Number(e.target.value) })} aria-describedby="day-end-hint">
+              {DAY_ENDS.map((h) => (
+                <option key={h} value={h}>
+                  {hourLabel(h)}
+                </option>
+              ))}
+            </select>
+            <small id="day-end-hint" className="muted">The Today timeline fits your tasks before this, and gently says what won’t fit.</small>
+          </label>
+          <label className="field">
+            <span>Weekly review reminder</span>
+            <select
+              value={settings.reviewDay ?? ''}
+              onChange={(e) => update({ reviewDay: e.target.value === '' ? null : Number(e.target.value) })}
+              aria-describedby="review-hint"
+            >
+              <option value="">No reminder</option>
+              {WEEKDAYS.map(({ d, name }) => (
+                <option key={d} value={d}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            <small id="review-hint" className="muted">A quiet offer on Today. Skip it any week; nothing is counted.</small>
           </label>
         </div>
       </section>

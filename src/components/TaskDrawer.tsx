@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CalendarClock, CalendarPlus, Moon, Play, Plus, Sparkles, Trash2, X } from 'lucide-react'
+import { CalendarClock, CalendarPlus, ChevronDown, ChevronUp, Moon, Play, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import { useStore, type Status } from '../store'
 import { go, useUI } from '../lib/nav'
 import { useFocus } from '../lib/focus'
@@ -8,9 +8,9 @@ import { EnergyPicker } from './bits'
 import { Checkbox } from './TaskRow'
 import { blockTime, calendarReady } from '../lib/calendar'
 import { letGoTask, setTaskStatus } from '../lib/undo'
-import { repeatLabel, type Repeat } from '../../shared/model'
+import { repeatLabel, repeatRule, WEEKDAY_SHORT, weekdayOf, type Repeat, type Task } from '../../shared/model'
 
-/** The common rhythms. Anything else (set by an assistant) still shows up as its own option. */
+/** The common rhythms. Anything else is "Custom…". */
 const REPEATS: Repeat[] = [
   { every: 1, unit: 'day' },
   { every: 1, unit: 'weekday' },
@@ -19,6 +19,113 @@ const REPEATS: Repeat[] = [
   { every: 1, unit: 'month' },
 ]
 const repeatKey = (r: Repeat | null) => (r ? `${r.unit}:${r.every}` : '')
+/** A preset, as long as it has no weekdays (the "after I finish" switch works with any rhythm). */
+const isPreset = (r: Repeat | null) => !!r && !r.days?.length && REPEATS.some((p) => repeatKey(p) === repeatKey(r))
+/** Monday first, the way a week is read */
+const WEEK = [1, 2, 3, 4, 5, 6, 0]
+
+/**
+ * Repeats: a few presets, a Custom… rhythm (every N days/weeks/months, or chosen weekdays such as
+ * Mon + Thu), and "after I finish" for chores whose next date counts from when they're done.
+ */
+function RepeatField({ task }: { task: Task }) {
+  const updateTask = useStore((s) => s.updateTask)
+  const r = task.repeat ? repeatRule(task.repeat) : null
+  const [custom, setCustom] = useState(() => !!r && !isPreset(r))
+  const set = (next: Repeat | null) => updateTask(task.id, { repeat: next })
+  const fromDone = r?.from === 'done'
+  return (
+    <section className="field repeat-field">
+      <label htmlFor="repeat">Repeats</label>
+      <select
+        id="repeat"
+        value={custom ? 'custom' : repeatKey(r)}
+        onChange={(e) => {
+          const v = e.target.value
+          if (v === 'custom') {
+            setCustom(true)
+            if (!r) set({ every: 1, unit: 'week', days: [weekdayOf(task.plannedFor ?? task.due ?? dayKey())] })
+            return
+          }
+          setCustom(false)
+          const [unit, every] = v.split(':')
+          set(unit ? { unit: unit as Repeat['unit'], every: Number(every), ...(fromDone ? { from: 'done' as const } : {}) } : null)
+        }}
+      >
+        <option value="">Doesn’t repeat</option>
+        {REPEATS.map((p) => (
+          <option key={repeatKey(p)} value={repeatKey(p)}>
+            {repeatLabel(p)}
+          </option>
+        ))}
+        <option value="custom">Custom…</option>
+      </select>
+      {custom && r && (
+        <div className="repeat-custom">
+          <div className="row gap wrap">
+            <span className="small">Every</span>
+            <input
+              type="number"
+              min={1}
+              max={365}
+              value={r.every}
+              aria-label="How many"
+              className="num-input"
+              onChange={(e) => set({ ...r, every: Math.min(365, Math.max(1, Math.round(+e.target.value) || 1)) })}
+            />
+            <select
+              value={r.unit === 'weekday' ? 'day' : r.unit}
+              aria-label="Days, weeks or months"
+              onChange={(e) => {
+                const unit = e.target.value as Repeat['unit']
+                const { days: _d, day: _m, ...rest } = r
+                void _d
+                void _m
+                set({ ...rest, unit })
+              }}
+              style={{ width: 'auto' }}
+            >
+              <option value="day">{r.every === 1 ? 'day' : 'days'}</option>
+              <option value="week">{r.every === 1 ? 'week' : 'weeks'}</option>
+              <option value="month">{r.every === 1 ? 'month' : 'months'}</option>
+            </select>
+          </div>
+          {r.unit === 'week' && (
+            <div className="row gap wrap" role="group" aria-label="On these days">
+              <span className="small">On</span>
+              {WEEK.map((d) => {
+                const on = !!r.days?.includes(d)
+                return (
+                  <button
+                    key={d}
+                    type="button"
+                    className={`pill ${on ? 'on' : ''}`}
+                    aria-pressed={on}
+                    onClick={() => {
+                      const days = on ? (r.days ?? []).filter((x) => x !== d) : [...(r.days ?? []), d]
+                      set({ ...r, days })
+                    }}
+                  >
+                    {WEEKDAY_SHORT[d]}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+      {r && (
+        <label className="toggle small-toggle">
+          <input type="checkbox" checked={fromDone} onChange={(e) => set({ ...r, from: e.target.checked ? 'done' : undefined })} />
+          <span>
+            <b>Count from when I finish it</b>
+            <small>For chores like watering plants: the next date counts from the day you tick it off, not from the schedule.</small>
+          </span>
+        </label>
+      )}
+    </section>
+  )
+}
 
 const LENGTHS = [15, 25, 30, 45, 60, 90, 120]
 
@@ -76,7 +183,7 @@ export function TaskDrawer() {
   const close = useUI((s) => s.openTask)
   const task = useStore((s) => s.tasks.find((t) => t.id === id))
   const projects = useStore((s) => s.projects).filter((p) => !p.archived)
-  const { updateTask, addStep, toggleStep, removeStep, planForToday, unplan } = useStore()
+  const { updateTask, addStep, toggleStep, removeStep, editStep, moveStep, planForToday, unplan } = useStore()
   const setFocusTask = useFocus((s) => s.setTask)
   const [step, setStep] = useState('')
   const [blocking, setBlocking] = useState(false)
@@ -161,13 +268,39 @@ export function TaskDrawer() {
             <h3 className="field-title" id="steps-title">Tiny steps</h3>
             <p className="hint">Make the first step so small it feels silly. Starting is the hardest part.</p>
             <ul className="steps">
-              {task.steps.map((s) => (
+              {task.steps.map((s, i) => (
                 <li key={s.id} className={s.done ? 'done' : ''}>
-                  <label>
-                    <input type="checkbox" checked={s.done} onChange={() => toggleStep(task.id, s.id)} />
-                    <span>{s.text}</span>
-                  </label>
-                  <button className="icon-btn subtle" aria-label="Remove step" onClick={() => removeStep(task.id, s.id)}>
+                  <input type="checkbox" checked={s.done} onChange={() => toggleStep(task.id, s.id)} aria-label={`Done: ${s.text}`} />
+                  <input
+                    className="step-text"
+                    value={s.text}
+                    aria-label={`Step ${i + 1}`}
+                    onChange={(e) => editStep(task.id, s.id, e.target.value)}
+                    // An emptied step goes away when you leave it, instead of leaving a blank row.
+                    onBlur={(e) => !e.target.value.trim() && removeStep(task.id, s.id)}
+                    onKeyDown={(e) => {
+                      if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+                        e.preventDefault()
+                        moveStep(task.id, s.id, i + (e.key === 'ArrowUp' ? -1 : 1))
+                      }
+                    }}
+                  />
+                  {task.steps.length > 1 && (
+                    <span className="step-move">
+                      <button className="icon-btn subtle" aria-label={`Move “${s.text}” up`} disabled={i === 0} onClick={() => moveStep(task.id, s.id, i - 1)}>
+                        <ChevronUp size={14} />
+                      </button>
+                      <button
+                        className="icon-btn subtle"
+                        aria-label={`Move “${s.text}” down`}
+                        disabled={i === task.steps.length - 1}
+                        onClick={() => moveStep(task.id, s.id, i + 1)}
+                      >
+                        <ChevronDown size={14} />
+                      </button>
+                    </span>
+                  )}
+                  <button className="icon-btn subtle" aria-label={`Remove “${s.text}”`} onClick={() => removeStep(task.id, s.id)}>
                     <X size={14} />
                   </button>
                 </li>
@@ -245,35 +378,36 @@ export function TaskDrawer() {
                 <option value="inbox">Brain dump (unsorted)</option>
                 <option value="next">Up next</option>
                 <option value="doing">Doing</option>
+                <option value="waiting">Waiting on…</option>
                 <option value="someday">Someday / maybe</option>
                 <option value="done">Done</option>
               </select>
             </section>
+            {task.status === 'waiting' && (
+              <>
+                <section className="field">
+                  <label htmlFor="waiting-on">Waiting on…</label>
+                  <input id="waiting-on" value={task.waitingOn} onChange={(e) => updateTask(task.id, { waitingOn: e.target.value })} placeholder="e.g. Sam’s numbers" />
+                </section>
+                <section className="field">
+                  <label htmlFor="follow-up">Check back on</label>
+                  <input id="follow-up" type="date" value={task.followUp ?? ''} onChange={(e) => updateTask(task.id, { followUp: e.target.value || null })} />
+                </section>
+              </>
+            )}
             <section className="field">
               <label htmlFor="due">Real deadline?</label>
               <input id="due" type="date" value={task.due ?? ''} onChange={(e) => updateTask(task.id, { due: e.target.value || null })} />
             </section>
-            <section className="field">
-              <label htmlFor="repeat">Repeats</label>
-              <select
-                id="repeat"
-                value={repeatKey(task.repeat)}
-                onChange={(e) => {
-                  const [unit, every] = e.target.value.split(':')
-                  updateTask(task.id, { repeat: unit ? { unit: unit as Repeat['unit'], every: Number(every) } : null })
-                }}
-              >
-                <option value="">Doesn’t repeat</option>
-                {[...REPEATS, ...(task.repeat && !REPEATS.some((r) => repeatKey(r) === repeatKey(task.repeat)) ? [task.repeat] : [])].map((r) => (
-                  <option key={repeatKey(r)} value={repeatKey(r)}>
-                    {repeatLabel(r)}
-                  </option>
-                ))}
-              </select>
-            </section>
           </div>
+          <RepeatField key={task.id} task={task} />
+          {task.status === 'waiting' && (
+            <p className="hint">Waiting tasks stay out of Pick for me and your Big 3. On the check-back day they show up on Today.</p>
+          )}
           {task.repeat && task.status !== 'done' && (
-            <p className="hint">When you tick it off, a fresh copy comes back on its next date. Missed ones are skipped, never piled up.</p>
+            <p className="hint">
+              {repeatLabel(task.repeat)}. When you tick it off, a fresh copy comes back on its next date. Missed ones are skipped, never piled up.
+            </p>
           )}
 
           <section className="field">

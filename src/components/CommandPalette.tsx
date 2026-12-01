@@ -21,6 +21,7 @@ const NAV: { view: View; label: string }[] = [
   { view: 'notes', label: 'Go to Notes' },
   { view: 'wins', label: 'Go to Wins' },
   { view: 'winddown', label: 'Start Wind Down' },
+  { view: 'review', label: 'Weekly review' },
   { view: 'settings', label: 'Open Settings' },
 ]
 

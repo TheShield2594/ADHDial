@@ -46,6 +46,10 @@ interface Actions {
   toggleStep: (taskId: string, stepId: string) => void
   addStep: (taskId: string, text: string) => void
   removeStep: (taskId: string, stepId: string) => void
+  editStep: (taskId: string, stepId: string, text: string) => void
+  moveStep: (taskId: string, stepId: string, to: number) => void
+  /** `ids`: a list as she now sees it, top first */
+  reorderTasks: (ids: string[]) => void
   planForToday: (id: string, big?: boolean) => void
   unplan: (id: string) => void
   rollOver: (id: string) => void
@@ -66,6 +70,7 @@ interface Actions {
   /** `blockId` identifies the focus block, so logging it twice (retry, two tabs) counts once. */
   logFocus: (taskId: string | null, minutes: number, blockId?: string) => void
   saveShutdown: (text: string) => void
+  saveReview: (week: string, text: string) => void
   updateSettings: (s: Partial<Settings>) => void
   finishOnboarding: (name: string) => void
   importAll: (data: unknown) => boolean
@@ -103,6 +108,7 @@ const pickData = (s: Data): Data => ({
   settings: s.settings,
   onboarded: s.onboarded,
   hiddenExternal: s.hiddenExternal,
+  reviews: s.reviews,
 })
 
 export const useStore = create<State>()(
@@ -142,6 +148,9 @@ export const useStore = create<State>()(
         toggleStep: (taskId, stepId) => dispatch({ type: 'toggleStep', args: { taskId, stepId } }),
         addStep: (taskId, text) => dispatch({ type: 'addStep', args: { taskId, id: uid(), text } }),
         removeStep: (taskId, stepId) => dispatch({ type: 'removeStep', args: { taskId, stepId } }),
+        editStep: (taskId, stepId, text) => dispatch({ type: 'editStep', args: { taskId, stepId, text } }),
+        moveStep: (taskId, stepId, to) => dispatch({ type: 'moveStep', args: { taskId, stepId, to } }),
+        reorderTasks: (ids) => dispatch({ type: 'reorderTasks', args: { ids } }),
         planForToday: (id, big = false) => dispatch({ type: 'planForToday', args: { id, today: today(), big } }),
         unplan: (id) => dispatch({ type: 'unplan', args: { id } }),
         rollOver: (id) => dispatch({ type: 'rollOver', args: { id, today: today() } }),
@@ -167,6 +176,7 @@ export const useStore = create<State>()(
         checkIn: (checkIn) => dispatch({ type: 'checkIn', args: { day: today(), checkIn } }),
         logFocus: (taskId, minutes, blockId) => dispatch({ type: 'logFocus', args: { id: blockId ?? uid(), taskId, minutes, now: now() } }),
         saveShutdown: (text) => dispatch({ type: 'saveShutdown', args: { day: today(), text } }),
+        saveReview: (week, text) => dispatch({ type: 'saveReview', args: { week, text } }),
         updateSettings: (patch) => dispatch({ type: 'updateSettings', args: { patch } }),
         finishOnboarding: (name) => dispatch({ type: 'finishOnboarding', args: { name } }),
         importAll: (data) => {
@@ -181,10 +191,10 @@ export const useStore = create<State>()(
     },
     {
       name: 'adhdial-v1',
-      version: 5,
+      version: 6,
       partialize: (s) => ({ ...pickData(s), pending: s.pending, version: s.version, account: s.account }),
       migrate: (persisted) => {
-        // v1 had no timezone / pending / version, v4 no day-start hour — normalize fills the gaps
+        // v1 had no timezone / pending / version, v4 no day-start hour, v5 no task order or waiting — normalize fills the gaps
         const p = persisted as Partial<State>
         try {
           return { ...normalize(p), pending: p.pending ?? [], version: p.version ?? 0, account: p.account ?? null } as unknown as State

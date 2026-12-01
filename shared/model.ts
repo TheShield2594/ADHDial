@@ -10,9 +10,12 @@
  */
 
 export type Energy = 'low' | 'medium' | 'high'
-/** inbox = unsorted brain dump; next = ready; doing = in progress; done; someday = parked idea */
-export type Status = 'inbox' | 'next' | 'doing' | 'done' | 'someday'
-export const STATUSES: Status[] = ['inbox', 'next', 'doing', 'done', 'someday']
+/**
+ * inbox = unsorted brain dump; next = ready; doing = in progress; done; someday = parked idea;
+ * waiting = someone or something else has to move first (Sam's numbers, a parcel, a reply)
+ */
+export type Status = 'inbox' | 'next' | 'doing' | 'done' | 'someday' | 'waiting'
+export const STATUSES: Status[] = ['inbox', 'next', 'doing', 'done', 'someday', 'waiting']
 export const ENERGIES: Energy[] = ['low', 'medium', 'high']
 
 export interface Step {
@@ -30,6 +33,13 @@ export interface Repeat {
   unit: 'day' | 'weekday' | 'week' | 'month'
   /** Monthly rules: the day of the month they're for, so the 31st stays the 31st after a short month */
   day?: number
+  /** Weekly rules: only on these weekdays (0 = Sunday … 6 = Saturday), e.g. Mon + Thu */
+  days?: number[]
+  /**
+   * `done`: the next date counts from the day it was finished ("water plants 3 days after I last
+   * did"), not from the schedule. Default: from the schedule, so a bill on the 1st stays on the 1st.
+   */
+  from?: 'done'
   next?: string
 }
 export const REPEAT_UNITS: Repeat['unit'][] = ['day', 'weekday', 'week', 'month']
@@ -83,6 +93,12 @@ export interface Task {
   source: TaskSource | null
   /** Recurring task: completing it creates the next one */
   repeat: Repeat | null
+  /** Her own order within a list: lower comes first. New tasks get -createdAt, so newest is on top. */
+  order: number
+  /** Waiting status: who or what it's waiting on ("Sam's numbers") */
+  waitingOn: string
+  /** Waiting status: the day it comes back to Today to check on (YYYY-MM-DD) */
+  followUp: string | null
 }
 
 export interface Project {
@@ -134,6 +150,10 @@ export interface Settings {
   timezone: string
   /** Hour (0–12) a new day begins. Before it, it's still "yesterday", so late nights stay in one day. */
   dayStartsAt: number
+  /** Hour (12–24) the planned part of the day ends; the timeline fits tasks before it */
+  dayEndsAt: number
+  /** Weekday (0 = Sunday) for a gentle weekly-review nudge on Today, or null for none */
+  reviewDay: number | null
 }
 
 export interface Data {
@@ -147,6 +167,8 @@ export interface Data {
   onboarded: boolean
   /** Keys of connected-app items the user said "not for me" to */
   hiddenExternal: string[]
+  /** Weekly review: intentions for the week, keyed by that week's Monday (YYYY-MM-DD) */
+  reviews: Record<string, string>
 }
 
 export type Draft = Partial<Omit<Task, 'id' | 'createdAt'>> & { title: string }
@@ -177,9 +199,26 @@ export const defaultSettings: Settings = {
   name: '',
   timezone: 'UTC',
   dayStartsAt: 4,
+  dayEndsAt: 18,
+  reviewDay: null,
 }
 
 /* ───────────── dates ───────────── */
+
+/** An hour from 12 to 24 for the end of the planned day, or the default. */
+export function safeDayEnd(h: unknown): number {
+  return typeof h === 'number' && Number.isFinite(h) ? Math.min(24, Math.max(12, Math.round(h))) : defaultSettings.dayEndsAt
+}
+
+/** A weekday 0–6, or null. */
+export function safeWeekday(d: unknown): number | null {
+  return typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6 ? d : null
+}
+
+/** Settings from anywhere (a client patch, a backup), with every bounded field kept in range. */
+function cleanSettings(s: Settings): Settings {
+  return { ...s, timezone: safeTimeZone(s.timezone), dayStartsAt: safeDayStart(s.dayStartsAt), dayEndsAt: safeDayEnd(s.dayEndsAt), reviewDay: safeWeekday(s.reviewDay) }
+}
 
 /** A valid IANA zone, or 'UTC'. Settings come from clients and backups, so never trust them blindly. */
 export function safeTimeZone(tz: unknown): string {
@@ -230,6 +269,18 @@ export function addDays(key: string, n: number): string {
   return dt.toISOString().slice(0, 10)
 }
 
+/** Day of the week of `key`: 0 = Sunday … 6 = Saturday. */
+export const weekdayOf = (key: string) => new Date(`${key}T12:00:00Z`).getUTCDay()
+
+/** The Monday on or before `key`: what a week is filed under. */
+export const weekOf = (key: string) => addDays(key, -((weekdayOf(key) + 6) % 7))
+
+/**
+ * The week a weekly review sets intentions for: on Friday to Sunday that's the coming week,
+ * earlier in the week it's this one. Filed under its Monday.
+ */
+export const reviewWeek = (today: string) => ([5, 6, 0].includes(weekdayOf(today)) ? weekOf(addDays(today, 7)) : weekOf(today))
+
 /** Whole days from `a` to `b` (both YYYY-MM-DD). */
 export function daysBetween(a: string, b: string): number {
   const t = (k: string) => {
@@ -248,12 +299,23 @@ export function safeRepeat(r: unknown): Repeat | null {
   if (!REPEAT_UNITS.includes(x.unit as Repeat['unit'])) return null
   const every = typeof x.every === 'number' && Number.isFinite(x.every) ? Math.min(365, Math.max(1, Math.round(x.every))) : 1
   const day = x.unit === 'month' && typeof x.day === 'number' && Number.isInteger(x.day) && x.day >= 1 && x.day <= 31 ? x.day : undefined
+  const days =
+    x.unit === 'week' && Array.isArray(x.days) ? [...new Set(x.days.filter((n): n is number => safeWeekday(n) !== null))].sort((a, b) => a - b) : []
   return {
     every,
     unit: x.unit as Repeat['unit'],
     ...(day ? { day } : {}),
+    ...(days.length ? { days } : {}),
+    ...(x.from === 'done' ? { from: 'done' as const } : {}),
     ...(typeof x.next === 'string' && x.next ? { next: x.next } : {}),
   }
+}
+
+/** The rule alone, without the link to a copy it left behind. */
+export function repeatRule(r: Repeat): Repeat {
+  const { next: _n, ...rule } = r
+  void _n
+  return rule
 }
 
 /** `n` months after `key`'s month, on `day` (or that month's last day when it's shorter). */
@@ -295,22 +357,43 @@ export function nextOccurrence(r: Repeat, anchor: string, today: string): string
     }
     return addDays(today, 1)
   }
+  if (r.unit === 'week' && r.days?.length) {
+    // Chosen weekdays, in every Nth week counted from the anchor's week (weeks start on Monday).
+    const start = weekOf(anchor)
+    const n = Math.max(1, r.every)
+    for (let k = addDays(anchor, 1), i = 0; i < 5000; k = addDays(k, 1), i++) {
+      const week = Math.floor(daysBetween(start, k) / 7)
+      if (k > today && week % n === 0 && r.days.includes(weekdayOf(k))) return k
+    }
+    return addDays(today, 1)
+  }
   let k = stepRepeat(anchor, r)
   for (let i = 0; i < 5000 && k <= today; i++) k = stepRepeat(k, r)
   return k > today ? k : addDays(today, 1)
 }
 
+export const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
 export function repeatLabel(r: Repeat): string {
-  if (r.unit === 'weekday') return r.every === 1 ? 'Every weekday' : `Every ${r.every} weekdays`
-  if (r.every === 1) return { day: 'Every day', week: 'Every week', month: 'Every month' }[r.unit]
-  return `Every ${r.every} ${r.unit}s`
+  let base: string
+  if (r.unit === 'weekday') base = r.every === 1 ? 'Every weekday' : `Every ${r.every} weekdays`
+  else if (r.unit === 'week' && r.days?.length) {
+    // Monday-first, the way a week is read
+    const names = [...r.days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((d) => WEEKDAY_SHORT[d])
+    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}` : names[0]
+    base = r.every === 1 ? `Every ${list}` : `Every ${r.every} weeks on ${list}`
+  } else if (r.every === 1) base = { day: 'Every day', week: 'Every week', month: 'Every month' }[r.unit]
+  else base = `Every ${r.every} ${r.unit}s`
+  return r.from === 'done' ? `${base}, after I finish` : base
 }
 
 /** The fresh copy a repeating task leaves behind when it's done: same task, clean slate, next date. */
 function nextRepeat(t: Task, r: Repeat, nextId: string, today: string, now: number): Task {
-  const anchor = t.due ?? t.plannedFor ?? today
+  // "After I finish" counts from today; otherwise from the schedule it was on.
+  const fromDone = r.from === 'done'
+  const anchor = fromDone ? today : t.due ?? t.plannedFor ?? today
   const next = nextOccurrence(r, anchor, today)
-  const shift = (k: string | null) => (k ? addDays(k, daysBetween(anchor, next)) : null)
+  const shift = (k: string | null) => (k ? (fromDone ? next : addDays(k, daysBetween(anchor, next))) : null)
   let plannedFor = t.plannedFor ? shift(t.plannedFor) : t.due ? null : next
   if (plannedFor && plannedFor <= today) plannedFor = addDays(today, 1)
   return newTask(nextId, now, {
@@ -323,7 +406,12 @@ function nextRepeat(t: Task, r: Repeat, nextId: string, today: string, now: numb
     steps: t.steps.map((s, i) => ({ id: `${nextId}-${i}`, text: s.text, done: false })),
     plannedFor,
     due: shift(t.due),
-    repeat: { every: r.every, unit: r.unit, ...(r.unit === 'month' ? { day: r.day ?? Number(anchor.slice(8, 10)) } : {}) },
+    repeat: {
+      ...repeatRule(r),
+      // A monthly rule remembers its day, so the 31st stays the 31st (not for "after I finish")
+      ...(r.unit === 'month' && !fromDone ? { day: r.day ?? Number(anchor.slice(8, 10)) } : {}),
+    },
+    order: t.order,
   })
 }
 
@@ -389,6 +477,9 @@ export function newTask(id: string, now: number, d: Draft): Task {
     doneAt: null,
     source: null,
     repeat: null,
+    order: -now,
+    waitingOn: '',
+    followUp: null,
     ...d,
   }
 }
@@ -404,6 +495,7 @@ export function emptyData(): Data {
     settings: { ...defaultSettings },
     onboarded: false,
     hiddenExternal: [],
+    reviews: {},
   }
 }
 
@@ -481,12 +573,27 @@ export const ops = {
     void _ignore
     void _c
     return mapTask(d, a.id, (t) => {
-      if (!('repeat' in patch)) return { ...t, ...patch }
+      // Waiting on someone else takes it off today's plan: it comes back on its follow-up day instead.
+      const waiting = patch.status === 'waiting' && t.status !== 'waiting' ? { plannedFor: null, big: false } : {}
+      if (!('repeat' in patch)) return { ...t, ...patch, ...waiting }
       // Changing the rule of a finished task keeps its link to the copy it left behind.
       const r = safeRepeat(patch.repeat)
       const next = t.repeat?.next
-      return { ...t, ...patch, repeat: r && next ? { ...r, next } : r }
+      return { ...t, ...patch, ...waiting, repeat: r && next ? { ...r, next } : r }
     })
+  },
+  /**
+   * Put tasks in her own order. `ids` is a list as she now sees it (top first); those tasks swap
+   * their order values among themselves, so tasks that aren't in this list keep their place.
+   */
+  reorderTasks: (d: Data, a: { ids: string[] }): Data => {
+    const ids = [...new Set(Array.isArray(a.ids) ? a.ids : [])].filter((id) => d.tasks.some((t) => t.id === id))
+    if (ids.length < 2) return d
+    const slots = ids.map((id) => d.tasks.find((t) => t.id === id)!.order).sort((x, y) => x - y)
+    // Ties would leave the order up to chance, so nudge them apart.
+    for (let i = 1; i < slots.length; i++) if (slots[i] <= slots[i - 1]) slots[i] = slots[i - 1] + 1
+    const at = new Map(ids.map((id, i) => [id, slots[i]]))
+    return { ...d, tasks: d.tasks.map((t) => (at.has(t.id) && at.get(t.id) !== t.order ? { ...t, order: at.get(t.id)! } : t)) }
   },
   deleteTask: (d: Data, a: { id: string }): Data => ({ ...d, tasks: d.tasks.filter((t) => t.id !== a.id) }),
   /** Undo: put a task back exactly as it was (a no-op if it's still there). */
@@ -537,6 +644,19 @@ export const ops = {
     mapTask(d, a.taskId, (t) => (t.steps.some((s) => s.id === a.id) ? t : { ...t, steps: [...t.steps, { id: a.id, text: a.text, done: false }] })),
   removeStep: (d: Data, a: { taskId: string; stepId: string }): Data =>
     mapTask(d, a.taskId, (t) => ({ ...t, steps: t.steps.filter((s) => s.id !== a.stepId) })),
+  editStep: (d: Data, a: { taskId: string; stepId: string; text: string }): Data =>
+    mapTask(d, a.taskId, (t) => ({ ...t, steps: t.steps.map((s) => (s.id === a.stepId ? { ...s, text: a.text } : s)) })),
+  /** Move a step to position `to` (0 = first). */
+  moveStep: (d: Data, a: { taskId: string; stepId: string; to: number }): Data =>
+    mapTask(d, a.taskId, (t) => {
+      const from = t.steps.findIndex((s) => s.id === a.stepId)
+      const to = Math.min(t.steps.length - 1, Math.max(0, Math.round(Number(a.to) || 0)))
+      if (from < 0 || from === to) return t
+      const steps = [...t.steps]
+      const [s] = steps.splice(from, 1)
+      steps.splice(to, 0, s)
+      return { ...t, steps }
+    }),
   /** Plan for `today` (or another day, for a time block). `asOf` is the real today when they differ. */
   planForToday: (d: Data, a: { id: string; today: string; big?: boolean; asOf?: string }): Data => {
     const bigCount = d.tasks.filter((t) => t.plannedFor === a.today && t.big && t.status !== 'done' && t.id !== a.id).length
@@ -546,7 +666,8 @@ export const ops = {
       ...countCarry(t, addDays(a.asOf && a.asOf < a.today ? a.asOf : a.today, -1)),
       plannedFor: a.today,
       big: asBig,
-      status: t.status === 'inbox' || t.status === 'someday' ? 'next' : t.status,
+      // Planning it means it's ready: out of the brain dump, Someday, or waiting.
+      status: t.status === 'inbox' || t.status === 'someday' || t.status === 'waiting' ? 'next' : t.status,
     }))
   },
   unplan: (d: Data, a: { id: string }): Data => mapTask(d, a.id, (t) => ({ ...t, plannedFor: null, big: false })),
@@ -610,12 +731,9 @@ export const ops = {
     tasks: a.taskId ? d.tasks.map((t) => (t.id === a.taskId ? { ...t, spent: t.spent + a.minutes } : t)) : d.tasks,
   },
   saveShutdown: (d: Data, a: { day: string; text: string }): Data => ({ ...d, shutdowns: { ...d.shutdowns, [a.day]: a.text } }),
-  updateSettings: (d: Data, a: { patch: Partial<Settings> }): Data => {
-    const settings = { ...d.settings, ...a.patch }
-    settings.timezone = safeTimeZone(settings.timezone)
-    settings.dayStartsAt = safeDayStart(settings.dayStartsAt)
-    return { ...d, settings }
-  },
+  /** Weekly review: her intentions, filed under the week's Monday. */
+  saveReview: (d: Data, a: { week: string; text: string }): Data => ({ ...d, reviews: { ...(d.reviews ?? {}), [weekOf(a.week)]: a.text } }),
+  updateSettings: (d: Data, a: { patch: Partial<Settings> }): Data => ({ ...d, settings: cleanSettings({ ...d.settings, ...a.patch }) }),
   finishOnboarding: (d: Data, a: { name: string }): Data => ({ ...d, onboarded: true, settings: { ...d.settings, name: a.name } }),
   /** "Not for me": stop offering this connected-app item. Bounded, so it can't grow forever. */
   hideExternal: (d: Data, a: { key: string }): Data =>
@@ -667,6 +785,8 @@ export function enqueueOp(pending: Op[], op: Op, locked = 0): Op[] {
   else if (op.type === 'updateSettings' && last.type === 'updateSettings')
     merged = { type: 'updateSettings', args: { patch: { ...last.args.patch, ...op.args.patch } } }
   else if (op.type === 'saveShutdown' && last.type === 'saveShutdown' && last.args.day === op.args.day) merged = op
+  else if (op.type === 'saveReview' && last.type === 'saveReview' && last.args.week === op.args.week) merged = op
+  else if (op.type === 'editStep' && last.type === 'editStep' && last.args.taskId === op.args.taskId && last.args.stepId === op.args.stepId) merged = op
   return merged ? [...pending.slice(0, -1), merged] : [...pending, op]
 }
 
@@ -691,6 +811,9 @@ export function normalizeTask(t: Task, now = Date.now()): Task {
     rolledOver: num(t.rolledOver),
     carriedFrom: typeof t.carriedFrom === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.carriedFrom) ? t.carriedFrom : null,
     repeat: safeRepeat(t.repeat),
+    order: num(t.order, -num(t.createdAt, now)),
+    waitingOn: str(t.waitingOn),
+    followUp: typeof t.followUp === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.followUp) ? t.followUp : null,
   })
 }
 
@@ -710,9 +833,7 @@ export function normalize(input: unknown): Data {
   const notes = d.notes
     .filter((n): n is Note => obj(n) && typeof n.id === 'string')
     .map((n) => ({ id: n.id, title: str(n.title), body: str(n.body), pinned: !!n.pinned, createdAt: num(n.createdAt, now), updatedAt: num(n.updatedAt, now) }))
-  const settings = { ...defaultSettings, ...(obj(d.settings) ? d.settings : {}) }
-  settings.timezone = safeTimeZone(settings.timezone)
-  settings.dayStartsAt = safeDayStart(settings.dayStartsAt)
+  const settings = cleanSettings({ ...defaultSettings, ...(obj(d.settings) ? d.settings : {}) })
   return {
     tasks,
     projects,
@@ -723,14 +844,19 @@ export function normalize(input: unknown): Data {
     settings,
     onboarded: d.onboarded ?? true,
     hiddenExternal: Array.isArray(d.hiddenExternal) ? d.hiddenExternal.filter((k) => typeof k === 'string').slice(-HIDDEN_EXTERNAL_MAX) : [],
+    reviews: obj(d.reviews) ? Object.fromEntries(Object.entries(d.reviews).filter(([k, v]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === 'string')) : {},
   }
 }
+
+/** Her own order: lower `order` first, then newest. Use it for any list she can rearrange. */
+export const byOrder = (a: Task, b: Task) => a.order - b.order || b.createdAt - a.createdAt
 
 /* ───────────── queries shared by UI + MCP ───────────── */
 
 /** "What should I do right now?" — Big 3 first, then energy match, then short tasks on low days. */
 export function suggestTasks(d: Data, today: string, energy: Energy | null, minutes?: number): Task[] {
-  const open = d.tasks.filter((t) => t.status !== 'done' && t.status !== 'inbox' && t.status !== 'someday')
+  // Waiting tasks are someone else's move, so they're never suggested.
+  const open = d.tasks.filter((t) => t.status === 'next' || t.status === 'doing')
   const fits = (t: Task) => minutes == null || t.estimate == null || t.estimate - t.spent <= minutes
   const score = (t: Task) =>
     (t.plannedFor === today ? 4 : 0) +

@@ -1,6 +1,30 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { addDays, carryCount, ENERGIES, logicalDay, safeDayStart, externalDraft, freshExternal, repeatLabel, REPEAT_UNITS, safeTimeZone, STATUSES, suggestTasks, type Data, type Energy, type Op, type Repeat, type Task } from '../shared/model.ts'
+import {
+  addDays,
+  byOrder,
+  CARRY_PROMPT_AT,
+  carryCount,
+  ENERGIES,
+  logicalDay,
+  safeDayStart,
+  externalDraft,
+  freshExternal,
+  repeatLabel,
+  REPEAT_UNITS,
+  reviewWeek,
+  safeRepeat,
+  safeTimeZone,
+  STATUSES,
+  suggestTasks,
+  WEEKDAY_SHORT,
+  weekOf,
+  type Data,
+  type Energy,
+  type Op,
+  type Repeat,
+  type Task,
+} from '../shared/model.ts'
 import type { DB } from './db.ts'
 import { uid } from './db.ts'
 import type { ComposioHub } from './composio.ts'
@@ -14,6 +38,8 @@ Good habits:
 - When they're stuck, call break_down_task with 3-6 tiny, physical first steps ("open the doc", not "work on report").
 - When they ask what to do, call suggest_next with their current energy and the time they have before the next calendar event.
 - Turn time into clock times ("done by 3:40") — time blindness is real.
+- When a task is blocked on someone else ("waiting for Sam's numbers"), set status "waiting" with waiting_on and a follow_up date instead of leaving it in Up next.
+- Lists are in their own order; keep it unless they ask to reorder (reorder_tasks).
 - Celebrate completions briefly.
 Tasks, projects and notes can be referenced by id or by (part of) their title.`
 
@@ -22,9 +48,28 @@ const fail = (msg: string) => ({ content: [{ type: 'text' as const, text: msg }]
 
 class UserError extends Error {}
 
+const weekdayName = z.enum(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'])
 const repeatInput = z
-  .object({ every: z.number().int().min(1).max(365).default(1), unit: z.enum(REPEAT_UNITS as [Repeat['unit'], ...Repeat['unit'][]]) })
-  .describe('Repeat after it is done: {unit:"day"|"weekday"|"week"|"month", every:N}. The next copy appears when this one is completed. null stops repeating.')
+  .object({
+    every: z.number().int().min(1).max(365).default(1),
+    unit: z.enum(REPEAT_UNITS as [Repeat['unit'], ...Repeat['unit'][]]),
+    on_days: z.array(weekdayName).optional().describe('Weekly only: the weekdays it falls on, e.g. ["mon","thu"]'),
+    after_done: z.boolean().optional().describe('Count the next date from when it was finished ("water plants 3 days after I last did"), not from the schedule'),
+  })
+  .describe(
+    'Repeat after it is done: {unit:"day"|"weekday"|"week"|"month", every:N, on_days?, after_done?}. The next copy appears when this one is completed. null stops repeating.',
+  )
+
+/** The MCP's repeat input as the model's rule. */
+function toRepeat(r: z.infer<typeof repeatInput> | null | undefined): Repeat | null {
+  if (!r) return null
+  return safeRepeat({
+    every: r.every,
+    unit: r.unit,
+    ...(r.on_days?.length ? { days: r.on_days.map((d) => WEEKDAY_SHORT.findIndex((w) => w.toLowerCase() === d)) } : {}),
+    ...(r.after_done ? { from: 'done' } : {}),
+  })
+}
 
 /** An MCP server scoped to one ADHDial account (resolved from its personal API token). */
 export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
@@ -63,6 +108,8 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
     big3: t.big || undefined,
     due: t.due,
     left_off: t.leftOff || undefined,
+    waiting_on: t.status === 'waiting' ? t.waitingOn || '(not said)' : undefined,
+    follow_up: t.status === 'waiting' ? t.followUp ?? undefined : undefined,
     carried_over_times: carryCount(t, db.today()) || undefined,
     repeats: t.repeat ? repeatLabel(t.repeat) : undefined,
     steps: t.steps.length ? t.steps.map((s) => `${s.done ? '[x]' : '[ ]'} ${s.text} (${s.id})`) : undefined,
@@ -175,10 +222,12 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
         name: d.settings.name || undefined,
         check_in: d.checkIns[today] ?? 'not checked in yet — consider asking how their energy is',
         note_from_yesterday: d.shutdowns[addDays(today, -1)] || undefined,
-        big3: planned.filter((t) => t.big).map((t) => view(t)),
-        also_today: planned.filter((t) => !t.big).map((t) => view(t)),
+        week_is_about: d.reviews?.[weekOf(today)] || undefined,
+        big3: planned.filter((t) => t.big).sort(byOrder).map((t) => view(t)),
+        also_today: planned.filter((t) => !t.big).sort(byOrder).map((t) => view(t)),
+        waiting_to_check_on: d.tasks.filter((t) => t.status === 'waiting' && t.followUp && t.followUp <= today).map((t) => view(t)),
         planned_minutes_remaining: remaining,
-        carried_over: d.tasks.filter((t) => t.plannedFor && t.plannedFor < today && t.status !== 'done').map((t) => view(t)),
+        carried_over: d.tasks.filter((t) => t.plannedFor && t.plannedFor < today && t.status !== 'done' && t.status !== 'waiting').map((t) => view(t)),
         done_today: doneToday.map((t) => t.title),
         focus_minutes_today: focusMin,
         inbox_unsorted: d.tasks.filter((t) => t.status === 'inbox').length,
@@ -192,7 +241,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
     {
       title: 'Suggest what to do next',
       description:
-        "Pick the best next task(s) for right now, to beat decision paralysis. Ranks today's Big 3, in-progress work, energy match, deadlines, and fit within the time available. Returns the top 3 with their first unfinished step.",
+        "Pick the best next task(s) for right now, to beat decision paralysis. Ranks today's Big 3, in-progress work, energy match, deadlines, and fit within the time available. Waiting tasks are left out. Returns the top 3 with their first unfinished step.",
       inputSchema: {
         energy: energy.optional().describe("Current energy. Defaults to today's check-in."),
         minutes_available: z.number().int().positive().optional().describe('Minutes until the next commitment, if known'),
@@ -216,7 +265,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
       title: 'List tasks',
       description: 'List or search tasks. By default returns open tasks (not done), newest first.',
       inputSchema: {
-        status: z.enum(STATUSES as [string, ...string[]]).optional().describe('inbox = unsorted brain dump, next, doing, done, someday'),
+        status: z.enum(STATUSES as [string, ...string[]]).optional().describe('inbox = unsorted brain dump, next, doing, done, someday, waiting (on someone else)'),
         project: z.string().optional().describe('Project name or id'),
         query: z.string().optional().describe('Text to search in titles and notes'),
         planned_for: z.string().optional().describe('YYYY-MM-DD'),
@@ -232,6 +281,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
         .filter((t) => pid === undefined || t.projectId === pid)
         .filter((t) => !planned_for || t.plannedFor === planned_for)
         .filter((t) => !q || t.title.toLowerCase().includes(q) || t.notes.toLowerCase().includes(q))
+        .sort(byOrder)
         .slice(0, limit)
       return { count: list.length, tasks: list.map((t) => view(t)) }
     }),
@@ -288,7 +338,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
         estimate: a.estimate_minutes ?? null,
         due: a.due ?? null,
         steps: (a.steps ?? []).map((text) => ({ id: uid(), text, done: false })),
-        repeat: (a.repeat ?? null) as Repeat | null,
+        repeat: toRepeat(a.repeat),
       }
       const ops: Op[] = [{ type: 'addTask', args: { id, now: now(), draft } }]
       if (a.today || a.big3) ops.push({ type: 'planForToday', args: { id, today: db.today(), big: !!a.big3 } })
@@ -314,6 +364,8 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
         due: z.string().nullable().optional(),
         left_off: z.string().optional().describe('"Where I left off" breadcrumb'),
         repeat: repeatInput.nullable().optional(),
+        waiting_on: z.string().optional().describe('Who or what it is waiting on (use with status "waiting")'),
+        follow_up: z.string().nullable().optional().describe('YYYY-MM-DD to check back on a waiting task; it shows up on Today then'),
       },
     },
     safe((a) => {
@@ -327,7 +379,12 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
       if (a.estimate_minutes !== undefined) patch.estimate = a.estimate_minutes
       if (a.due !== undefined) patch.due = a.due
       if (a.left_off !== undefined) patch.leftOff = a.left_off
-      if (a.repeat !== undefined) patch.repeat = a.repeat as Repeat | null
+      if (a.repeat !== undefined) patch.repeat = toRepeat(a.repeat)
+      if (a.waiting_on !== undefined) patch.waitingOn = a.waiting_on
+      if (a.follow_up !== undefined) {
+        if (a.follow_up !== null && !/^\d{4}-\d{2}-\d{2}$/.test(a.follow_up)) throw new UserError('follow_up must be YYYY-MM-DD.')
+        patch.followUp = a.follow_up
+      }
       const ops: Op[] = []
       const wantDone = patch.status === 'done'
       if (wantDone) delete patch.status
@@ -429,6 +486,46 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
     }),
   )
 
+  server.registerTool(
+    'edit_step',
+    {
+      title: 'Edit or move a step',
+      description: 'Change the text of one step of a task, and/or move it to another position (1 = first).',
+      inputSchema: {
+        task: taskRef,
+        step: z.string().describe('Step id or (part of) its text'),
+        text: z.string().min(1).optional(),
+        position: z.number().int().min(1).optional(),
+      },
+    },
+    safe(({ task, step, text, position }) => {
+      const t = findTask(task)
+      const q = step.toLowerCase()
+      const s = t.steps.find((x) => x.id === step) ?? t.steps.find((x) => x.text.toLowerCase().includes(q))
+      if (!s) throw new UserError(`No step matching "${step}" on "${t.title}".`)
+      const ops: Op[] = []
+      if (text !== undefined) ops.push({ type: 'editStep', args: { taskId: t.id, stepId: s.id, text } })
+      if (position !== undefined) ops.push({ type: 'moveStep', args: { taskId: t.id, stepId: s.id, to: position - 1 } })
+      const d = ops.length ? apply(...ops) : db.data
+      return view(d.tasks.find((x) => x.id === t.id)!, d)
+    }),
+  )
+
+  server.registerTool(
+    'reorder_tasks',
+    {
+      title: 'Put tasks in order',
+      description:
+        "Put some tasks in the order given (first = top), e.g. today's Big 3 or a project's Up next. Only these tasks swap places among themselves; everything else keeps its place.",
+      inputSchema: { tasks: z.array(taskRef).min(2).max(100) },
+    },
+    safe(({ tasks }) => {
+      const ids = tasks.map((r) => findTask(r).id)
+      const d = apply({ type: 'reorderTasks', args: { ids } })
+      return ids.map((id, i) => `${i + 1}. ${d.tasks.find((t) => t.id === id)!.title}`).join('\n')
+    }),
+  )
+
   /* ───────────── check-in & wins ───────────── */
 
   server.registerTool(
@@ -464,6 +561,50 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
         focus_minutes: d.focusLog.filter((f) => f.at >= since).reduce((a, f) => a + f.minutes, 0),
         estimate_multiplier: cal.length >= 3 ? +(cal.reduce((a, t) => a + t.spent / t.estimate!, 0) / cal.length).toFixed(2) : null,
       }
+    }),
+  )
+
+  server.registerTool(
+    'get_week_review',
+    {
+      title: 'Weekly review',
+      description:
+        "Everything for a weekly review: the last 7 days' wins and focus time, Someday tasks to keep or let go, each project's why and next step, tasks that keep being carried, waiting tasks, and what this week was meant to be about.",
+      annotations: { readOnlyHint: true },
+    },
+    safe(() => {
+      const d = db.data
+      const today = db.today()
+      const since = Date.now() - 7 * 86_400_000
+      return {
+        intentions_for_week_of: reviewWeek(today),
+        this_week_was_about: d.reviews?.[weekOf(today)] || undefined,
+        wins: d.tasks.filter((t) => t.doneAt && t.doneAt >= since).map((t) => t.title),
+        focus_minutes: d.focusLog.filter((f) => f.at >= since).reduce((a, f) => a + f.minutes, 0),
+        someday: d.tasks.filter((t) => t.status === 'someday').sort(byOrder).map((t) => ({ id: t.id, title: t.title })),
+        projects: d.projects
+          .filter((p) => !p.archived)
+          .map((p) => {
+            const next = d.tasks.filter((t) => t.projectId === p.id && (t.status === 'next' || t.status === 'doing')).sort(byOrder)[0]
+            return { id: p.id, name: `${p.emoji} ${p.name}`, why: p.why || '(no why yet)', next_step: next ? next.title : '(none yet: ask for one)' }
+          }),
+        keeps_being_carried: d.tasks.filter((t) => t.status !== 'done' && carryCount(t, today) >= CARRY_PROMPT_AT).map((t) => view(t, d)),
+        waiting: d.tasks.filter((t) => t.status === 'waiting').map((t) => view(t, d)),
+      }
+    }),
+  )
+
+  server.registerTool(
+    'save_week_intentions',
+    {
+      title: 'Save what the week is about',
+      description: "Save one or two intentions for the week (the end of a weekly review). They're shown on Today all week. On Friday to Sunday this is for the coming week.",
+      inputSchema: { text: z.string().max(2000) },
+    },
+    safe(({ text }) => {
+      const week = reviewWeek(db.today())
+      apply({ type: 'saveReview', args: { week, text: text.trim() } })
+      return `Saved for the week of ${week}.`
     }),
   )
 
@@ -691,6 +832,22 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
           content: {
             type: 'text',
             text: `Walk me through my ADHDial wind-down. Call get_today. Celebrate what I finished. For each unfinished task on today, ask: tomorrow, unscheduled, or let it go? For anything in progress, ask where I left off and save it with update_task left_off. Brain-dump anything still on my mind. Keep it under 5 minutes.`,
+          },
+        },
+      ],
+    }),
+  )
+
+  server.registerPrompt(
+    'weekly_review',
+    { title: 'Weekly review', description: 'A short, kind weekly look back and ahead (about 10 minutes).' },
+    () => ({
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: `Walk me through my ADHDial weekly review. Call get_week_review. Celebrate the week's wins (even small ones). Go through Someday a few at a time: keep, bring back (update_task status next) or let go (delete_task). For each project, check its why still holds and that it has a next step; add one with add_task if not. For tasks that keep being carried, ask: break it down, park it in Someday, or let it go? For waiting tasks, ask if they've arrived. Finally ask what the coming week is about and save it with save_week_intentions. Never mention streaks or what didn't get done. Keep it to about 10 minutes.`,
           },
         },
       ],

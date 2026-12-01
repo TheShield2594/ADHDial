@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 
-export type View = 'today' | 'inbox' | 'focus' | 'tasks' | 'projects' | 'notes' | 'wins' | 'winddown' | 'settings'
+export type View = 'today' | 'inbox' | 'focus' | 'tasks' | 'projects' | 'notes' | 'wins' | 'winddown' | 'review' | 'settings'
 
 export interface Route {
   view: View
@@ -10,7 +10,7 @@ export interface Route {
 
 function parse(): Route {
   const [view, id] = location.hash.replace(/^#\/?/, '').split('/')
-  const valid: View[] = ['today', 'inbox', 'focus', 'tasks', 'projects', 'notes', 'wins', 'winddown', 'settings']
+  const valid: View[] = ['today', 'inbox', 'focus', 'tasks', 'projects', 'notes', 'wins', 'winddown', 'review', 'settings']
   return { view: (valid.includes(view as View) ? view : 'today') as View, id: id || undefined }
 }
 

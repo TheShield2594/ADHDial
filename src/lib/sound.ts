@@ -69,13 +69,15 @@ export function celebrate(big = false) {
   const calm = useStore.getState().settings.calm
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   if (calm || reduce) return
+  // the scheme's own (muted) colours, so a celebration never turns into a strobe
+  const colors = ['--accent', '--success', '--warn', '--effort'].map((v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim()).filter(Boolean)
+  if (!colors.length) return
   confetti({
     particleCount: big ? 140 : 50,
     spread: big ? 100 : 60,
     startVelocity: big ? 45 : 30,
     origin: { y: 0.7 },
-    // the scheme's own (muted) colours, so a celebration never turns into a strobe
-    colors: ['--accent', '--success', '--warn', '--effort'].map((v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim() || '#5B88B4'),
+    colors,
     disableForReducedMotion: true,
   })
 }

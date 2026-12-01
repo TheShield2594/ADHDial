@@ -1,4 +1,4 @@
-import { CalendarPlus, Check, ListChecks, Moon, Play, Repeat as RepeatIcon, Star, Trash2, Undo2 } from 'lucide-react'
+import { CalendarPlus, Check, Hourglass, ListChecks, Moon, Play, Repeat as RepeatIcon, Star, Trash2, Undo2 } from 'lucide-react'
 import { CARRY_PROMPT_AT, carryCount, projectColor, repeatLabel } from '../../shared/model'
 import { useStore, type Task } from '../store'
 import { useUI, go } from '../lib/nav'
@@ -52,6 +52,12 @@ export function CarryPrompt({ task, today }: { task: Task; today: string }) {
       </div>
     </div>
   )
+}
+
+/** "today", "tomorrow", or "on Mon, Dec 7" */
+const relDay = (key: string) => {
+  const p = prettyDay(key)
+  return ['Today', 'Tomorrow', 'Yesterday'].includes(p) ? p.toLowerCase() : `on ${p}`
 }
 
 /** Colour-coded deadline: clay red = today or past, amber = tomorrow, neutral = later. */
@@ -119,6 +125,12 @@ export function TaskRow({
             {task.steps.length > 0 && (
               <span className="chip">
                 <Ring value={stepsDone / task.steps.length} size={14} stroke={2.5} /> {stepsDone}/{task.steps.length} steps
+              </span>
+            )}
+            {task.status === 'waiting' && (
+              <span className="chip chip-soft">
+                <Hourglass size={13} aria-hidden="true" /> Waiting{task.waitingOn ? ` on ${task.waitingOn}` : ''}
+                {task.followUp && ` · check back ${relDay(task.followUp)}`}
               </span>
             )}
             {task.leftOff && !done && <span className="chip chip-soft">📍 left off: {task.leftOff}</span>}

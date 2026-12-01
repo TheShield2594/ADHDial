@@ -145,6 +145,18 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE tasks ADD COLUMN carried_from TEXT;
   `,
+  // Her own order, waiting on someone, and weekly reviews.
+  `
+  ALTER TABLE tasks ADD COLUMN sort_order REAL;
+  ALTER TABLE tasks ADD COLUMN waiting_on TEXT NOT NULL DEFAULT '';
+  ALTER TABLE tasks ADD COLUMN follow_up TEXT;
+  CREATE TABLE reviews (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    week TEXT NOT NULL,
+    text TEXT NOT NULL,
+    PRIMARY KEY (user_id, week)
+  );
+  `,
 ]
 
 /* ───────────── row mapping ───────────── */
@@ -182,6 +194,9 @@ const taskFromRow = (r: Row): Task => ({
   doneAt: numOrNull(r.done_at),
   source: json<Task['source']>(r.source, null),
   repeat: safeRepeat(json<unknown>(r.repeat, null)),
+  order: num(r.sort_order, -num(r.created_at)),
+  waitingOn: str(r.waiting_on),
+  followUp: strOrNull(r.follow_up),
 })
 const projectFromRow = (r: Row): Project => ({
   id: str(r.id),
@@ -381,6 +396,8 @@ export class DB {
       checkIns[str(r.day)] = { energy: str(r.energy) as CheckIn['energy'], mood: num(r.mood, 3) as CheckIn['mood'], intention: str(r.intention) }
     const shutdowns: Record<string, string> = {}
     for (const r of this.all('SELECT * FROM shutdowns WHERE user_id = ?', userId)) shutdowns[str(r.day)] = str(r.text)
+    const reviews: Record<string, string> = {}
+    for (const r of this.all('SELECT * FROM reviews WHERE user_id = ?', userId)) reviews[str(r.week)] = str(r.text)
     const data: Data = {
       tasks: this.all('SELECT * FROM tasks WHERE user_id = ? ORDER BY created_at DESC', userId).map(taskFromRow),
       projects: this.all('SELECT * FROM projects WHERE user_id = ? ORDER BY created_at', userId).map(projectFromRow),
@@ -393,6 +410,7 @@ export class DB {
       settings: { ...defaultSettings, ...json<Partial<Settings>>(st.settings, {}) },
       onboarded: !!st.onboarded,
       hiddenExternal: json<string[]>(st.hidden_external, []),
+      reviews,
     }
     const entry = { data, version: num(st.version) }
     this.cache.set(userId, entry)
@@ -431,8 +449,8 @@ export class DB {
   private writeDiff(userId: string, a: Data, b: Data) {
     diff(a.tasks, b.tasks, (t) =>
       this.run(
-        `INSERT OR REPLACE INTO tasks (user_id, id, title, notes, status, project_id, energy, estimate, spent, steps, planned_for, big, due, left_off, rolled_over, created_at, done_at, source, repeat, carried_from)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT OR REPLACE INTO tasks (user_id, id, title, notes, status, project_id, energy, estimate, spent, steps, planned_for, big, due, left_off, rolled_over, created_at, done_at, source, repeat, carried_from, sort_order, waiting_on, follow_up)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         userId,
         str(t.id),
         str(t.title),
@@ -453,6 +471,9 @@ export class DB {
         t.source ? JSON.stringify(t.source) : null,
         safeRepeat(t.repeat) ? JSON.stringify(safeRepeat(t.repeat)) : null,
         strOrNull(t.carriedFrom),
+        num(t.order, -num(t.createdAt)),
+        str(t.waitingOn),
+        strOrNull(t.followUp),
       ),
       (id) => this.run('DELETE FROM tasks WHERE user_id = ? AND id = ?', userId, id),
     )
@@ -495,6 +516,10 @@ export class DB {
       this.run('INSERT OR REPLACE INTO shutdowns (user_id, day, text) VALUES (?,?,?)', userId, day, str(t)),
       (day) => this.run('DELETE FROM shutdowns WHERE user_id = ? AND day = ?', userId, day),
     )
+    diffRecord(a.reviews ?? {}, b.reviews ?? {}, (week, t) =>
+      this.run('INSERT OR REPLACE INTO reviews (user_id, week, text) VALUES (?,?,?)', userId, week, str(t)),
+      (week) => this.run('DELETE FROM reviews WHERE user_id = ? AND week = ?', userId, week),
+    )
     if (a.settings !== b.settings || a.onboarded !== b.onboarded)
       this.run('UPDATE user_state SET settings = ?, onboarded = ? WHERE user_id = ?', JSON.stringify(b.settings), b.onboarded ? 1 : 0, userId)
     if (a.hiddenExternal !== b.hiddenExternal) this.run('UPDATE user_state SET hidden_external = ? WHERE user_id = ?', JSON.stringify(b.hiddenExternal ?? []), userId)
@@ -502,7 +527,7 @@ export class DB {
 }
 
 function emptyish(): Data {
-  return { tasks: [], projects: [], notes: [], checkIns: {}, focusLog: [], shutdowns: {}, settings: { ...defaultSettings }, onboarded: false, hiddenExternal: [] }
+  return { tasks: [], projects: [], notes: [], checkIns: {}, focusLog: [], shutdowns: {}, settings: { ...defaultSettings }, onboarded: false, hiddenExternal: [], reviews: {} }
 }
 
 /** Same keys, and every value identical (`===`). */
@@ -535,6 +560,7 @@ function sameData(a: Data, b: Data): boolean {
     list(a.hiddenExternal ?? [], b.hiddenExternal ?? []) &&
     rec(a.checkIns, b.checkIns) &&
     rec(a.shutdowns, b.shutdowns) &&
+    rec(a.reviews ?? {}, b.reviews ?? {}) &&
     shallowSame(a.settings, b.settings) &&
     a.onboarded === b.onboarded
   )
