@@ -356,3 +356,21 @@ test('let go: kept in the database for 30 days and restorable after a reload', a
   assert.equal(db2.prepare("SELECT COUNT(*) AS n FROM notes WHERE id = 'trashn'").get().n, 0)
   db2.close()
 })
+
+test('focus timer: one device starts it, another sees and stops it', async () => {
+  const laptop = agent()
+  const phone = agent()
+  for (const a of [laptop, phone]) assert.equal((await a('/api/auth/login', { method: 'POST', body: { email: 'a@x.com', password: 'password123' } })).status, 200)
+  const now = Date.now()
+  await laptop('/api/ops', { method: 'POST', body: { ops: [{ type: 'startFocus', args: { phase: 'focus', minutes: 20, now, blockId: 'blk' } }] } })
+  const seen = (await phone('/api/state')).body.data.focus
+  assert.equal(seen.phase, 'focus')
+  assert.equal(seen.endsAt, now + 20 * 60_000)
+  assert.equal((await phone('/api/ops', { method: 'POST', body: { ops: [{ type: 'pauseFocus', args: { now: 'later' } }] } })).status, 400, 'bad timer ops are refused')
+  await phone('/api/ops', { method: 'POST', body: { ops: [{ type: 'stopFocus', args: { now: now + 60_000 } }] } })
+  const db = new DatabaseSync(path.join(dir, 'adhdial.db'))
+  const row = db.prepare('SELECT focus FROM user_state LIMIT 1').all().map((r) => JSON.parse(r.focus ?? 'null')).find((f) => f?.blockId === 'blk')
+  db.close()
+  assert.equal(row.phase, 'idle', 'stored in the database')
+  assert.equal((await laptop('/api/state')).body.data.focus.phase, 'idle')
+})

@@ -416,3 +416,36 @@ test('let go: kept in Recently let go for 30 days, restorable, never re-added', 
   assert.equal(n.trash.tasks[0].status, 'next', 'trashed tasks are normalized too')
   assert.deepEqual(n.trash.notes, [])
 })
+
+test('focus timer: shared ops agree on every device', () => {
+  const M = 60_000
+  const T = 1_800_000_000_000
+  let d = run(emptyData(), { type: 'setFocusTask', args: { taskId: 't' } })
+  assert.equal(d.focus.taskId, 't', 'a task can be chosen before starting')
+  d = run(d, { type: 'startFocus', args: { phase: 'focus', minutes: 20, now: T, blockId: 'b1' } })
+  assert.deepEqual([d.focus.phase, d.focus.endsAt, d.focus.blockId, d.focus.runStart], ['focus', T + 20 * M, 'b1', T])
+  assert.equal(run(d, { type: 'startFocus', args: { phase: 'focus', minutes: 20, now: T + 5, blockId: 'b1' } }), d, 'starting the same block twice is one start')
+  assert.equal(run(d, { type: 'setFocusTask', args: { taskId: 'x' } }).focus.taskId, 't', 'a running block keeps its task')
+
+  d = run(d, { type: 'pauseFocus', args: { now: T + 5 * M } })
+  assert.deepEqual([d.focus.endsAt, d.focus.pausedLeft], [null, 15 * M])
+  d = run(d, { type: 'resumeFocus', args: { now: T + 6 * M } }, { type: 'extendFocus', args: { minutes: 5 } })
+  assert.equal(d.focus.endsAt, T + 26 * M)
+  assert.equal(d.focus.runStart, T, 'a short pause keeps the run going')
+
+  assert.equal(run(d, { type: 'finishFocus', args: { endsAt: T + 21 * M, now: T + 21 * M } }), d, 'an end time that was extended since is not a finish')
+  const done = run(d, { type: 'finishFocus', args: { endsAt: T + 26 * M, now: T + 26 * M } })
+  assert.equal(done.focus.phase, 'idle')
+  assert.equal(done.focus.taskId, 't', 'the task stays chosen for the next block')
+  assert.equal(run(done, { type: 'finishFocus', args: { endsAt: T + 26 * M, now: T + 26 * M } }), done, 'two devices finishing is one finish')
+
+  const next = run(done, { type: 'startFocus', args: { phase: 'focus', minutes: 10, now: T + 30 * M, blockId: 'b2' } })
+  assert.equal(next.focus.runStart, T, 'a block soon after the last one continues the run')
+  const later = run(done, { type: 'startFocus', args: { phase: 'focus', minutes: 10, now: T + 60 * M, blockId: 'b3' } })
+  assert.equal(later.focus.runStart, T + 60 * M, 'after a real break a new run begins')
+  const brk = run(next, { type: 'stopFocus', args: { now: T + 31 * M } }, { type: 'startFocus', args: { phase: 'break', minutes: 5, now: T + 31 * M } })
+  assert.deepEqual([brk.focus.phase, brk.focus.blockId], ['break', 'b2'])
+
+  assert.equal(normalize({ tasks: [], projects: [], notes: [], focus: { phase: 'focus', endsAt: 'soon' } }).focus.phase, 'idle', 'a broken timer from a backup is idle')
+  assert.equal(normalize({ tasks: [], projects: [], notes: [] }).focus.phase, 'idle')
+})

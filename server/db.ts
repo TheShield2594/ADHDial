@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { applyOp, defaultSettings, logicalDay, safeRepeat, seedData, type CheckIn, type Data, type FocusLog, type Note, type Op, type Project, type Settings, type Task } from '../shared/model.ts'
+import { applyOp, cleanFocus, defaultSettings, idleFocus, logicalDay, safeRepeat, seedData, type CheckIn, type Data, type FocusLog, type Note, type Op, type Project, type Settings, type Task } from '../shared/model.ts'
 
 export const uid = () => randomUUID().replace(/-/g, '').slice(0, 12)
 export const secret = (bytes = 32) => randomBytes(bytes).toString('base64url')
@@ -165,6 +165,10 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE tasks ADD COLUMN deleted_at INTEGER;
   ALTER TABLE notes ADD COLUMN deleted_at INTEGER;
+  `,
+  // The focus timer, shared across devices.
+  `
+  ALTER TABLE user_state ADD COLUMN focus TEXT;
   `,
 ]
 
@@ -432,6 +436,7 @@ export class DB {
         tasks: taskRows.filter(gone).map((r) => ({ ...taskFromRow(r), deletedAt: num(r.deleted_at) })).sort(byLetGo),
         notes: noteRows.filter(gone).map((r) => ({ ...noteFromRow(r), deletedAt: num(r.deleted_at) })).sort(byLetGo),
       },
+      focus: cleanFocus(json<unknown>(st.focus, null)),
     }
     const entry = { data, version: num(st.version) }
     this.cache.set(userId, entry)
@@ -549,12 +554,13 @@ export class DB {
     )
     if (a.settings !== b.settings || a.onboarded !== b.onboarded)
       this.run('UPDATE user_state SET settings = ?, onboarded = ? WHERE user_id = ?', JSON.stringify(b.settings), b.onboarded ? 1 : 0, userId)
+    if (a.focus !== b.focus && !shallowSame(a.focus, b.focus)) this.run('UPDATE user_state SET focus = ? WHERE user_id = ?', JSON.stringify(b.focus ?? idleFocus), userId)
     if (a.hiddenExternal !== b.hiddenExternal) this.run('UPDATE user_state SET hidden_external = ? WHERE user_id = ?', JSON.stringify(b.hiddenExternal ?? []), userId)
   }
 }
 
 function emptyish(): Data {
-  return { tasks: [], projects: [], notes: [], checkIns: {}, focusLog: [], shutdowns: {}, settings: { ...defaultSettings }, onboarded: false, hiddenExternal: [], reviews: {}, trash: { tasks: [], notes: [] } }
+  return { tasks: [], projects: [], notes: [], checkIns: {}, focusLog: [], shutdowns: {}, settings: { ...defaultSettings }, onboarded: false, hiddenExternal: [], reviews: {}, trash: { tasks: [], notes: [] }, focus: idleFocus }
 }
 
 /** Same keys, and every value identical (`===`). */
@@ -591,6 +597,7 @@ function sameData(a: Data, b: Data): boolean {
     list(a.trash?.tasks ?? [], b.trash?.tasks ?? []) &&
     list(a.trash?.notes ?? [], b.trash?.notes ?? []) &&
     shallowSame(a.settings, b.settings) &&
+    shallowSame(a.focus ?? idleFocus, b.focus ?? idleFocus) &&
     a.onboarded === b.onboarded
   )
 }

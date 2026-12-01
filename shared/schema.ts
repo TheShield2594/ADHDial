@@ -139,6 +139,14 @@ export const opArgs: { [K in OpType]: z.ZodType } = {
   hideExternal: z.object({ key: z.string().min(1).max(1000) }),
   // The whole dataset is checked (and repaired) by normalize() instead.
   importAll: z.object({ data: z.unknown() }),
+
+  startFocus: z.object({ phase: z.enum(['focus', 'break']), minutes: z.number().finite().min(1).max(600), now: time, blockId: id.optional() }),
+  pauseFocus: z.object({ now: time }),
+  resumeFocus: z.object({ now: time }),
+  extendFocus: z.object({ minutes: z.number().finite().min(1).max(120) }),
+  stopFocus: z.object({ now: time }),
+  finishFocus: z.object({ endsAt: time, now: time }),
+  setFocusTask: z.object({ taskId: id.nullable() }),
 }
 
 /** The op with clean arguments, or a short reason it was refused. */

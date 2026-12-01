@@ -86,7 +86,11 @@ interface Actions {
   updateSettings: (s: Partial<Settings>) => void
   finishOnboarding: (name: string) => void
   importAll: (data: unknown) => boolean
+  /** The shared focus timer (see lib/focus.ts, which wraps these) */
+  focusOp: (op: FocusOp) => void
 }
+
+export type FocusOp = Extract<Op, { type: 'startFocus' | 'pauseFocus' | 'resumeFocus' | 'extendFocus' | 'stopFocus' | 'finishFocus' | 'setFocusTask' }>
 
 interface State extends Data, Actions {
   syncStatus: SyncStatus
@@ -122,6 +126,7 @@ const pickData = (s: Data): Data => ({
   hiddenExternal: s.hiddenExternal,
   reviews: s.reviews,
   trash: s.trash,
+  focus: s.focus,
 })
 
 export const useStore = create<State>()(
@@ -204,6 +209,7 @@ export const useStore = create<State>()(
         saveReview: (week, text) => dispatch({ type: 'saveReview', args: { week, text } }),
         updateSettings: (patch) => dispatch({ type: 'updateSettings', args: { patch } }),
         finishOnboarding: (name) => dispatch({ type: 'finishOnboarding', args: { name } }),
+        focusOp: (op) => dispatch(op),
         importAll: (data) => {
           try {
             dispatch({ type: 'importAll', args: { data: normalize(data) } })
@@ -216,10 +222,10 @@ export const useStore = create<State>()(
     },
     {
       name: 'adhdial-v1',
-      version: 7,
+      version: 8,
       partialize: (s) => ({ ...pickData(s), pending: s.pending, version: s.version, account: s.account }),
       migrate: (persisted) => {
-        // v1 had no timezone / pending / version, v4 no day-start hour, v5 no task order or waiting, v6 no trash — normalize fills the gaps
+        // v1 had no timezone / pending / version, v4 no day-start hour, v5 no task order or waiting, v6 no trash, v7 no shared focus timer — normalize fills the gaps
         const p = persisted as Partial<State>
         try {
           return { ...normalize(p), pending: p.pending ?? [], version: p.version ?? 0, account: p.account ?? null } as unknown as State

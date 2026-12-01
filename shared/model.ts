@@ -135,6 +135,33 @@ export interface FocusLog {
   at: number
 }
 
+export type FocusPhase = 'idle' | 'focus' | 'break'
+/**
+ * The running focus timer, shared by every device: start on the laptop, pause on the phone.
+ * Only what the timer is lives here; what a device shows (warnings, the "done" dialog, the
+ * parking lot) stays on that device.
+ */
+export interface FocusTimer {
+  phase: FocusPhase
+  /** The task the timer is for (chosen before starting; fixed while a focus block runs) */
+  taskId: string | null
+  /** Id of the current focus block: the focus log uses it, so two devices ending it count it once */
+  blockId: string | null
+  /** Epoch ms the current phase ends, while running */
+  endsAt: number | null
+  /** Ms left, while paused */
+  pausedLeft: number | null
+  /** Ms in the current phase */
+  total: number
+  /** When this unbroken run of focus began (blocks with only short gaps between them) */
+  runStart: number | null
+  /** The last moment a focus block was running, to tell a short gap from a real break */
+  lastFocusAt: number | null
+}
+export const idleFocus: FocusTimer = { phase: 'idle', taskId: null, blockId: null, endsAt: null, pausedLeft: null, total: 0, runStart: null, lastFocusAt: null }
+/** Focus blocks with gaps shorter than this between them (a quick break, a pause) count as one run. */
+export const RUN_GAP_MS = 10 * 60_000
+
 export type Scheme = 'ocean' | 'sand' | 'lavender'
 /** Which connected calendar gets time blocks. `auto`: Google when it's connected, else Outlook. */
 export type BlockCalendar = 'auto' | 'googlecalendar' | 'outlook'
@@ -197,6 +224,8 @@ export interface Data {
   reviews: Record<string, string>
   /** Recently let go: tasks and notes that can still be restored. Never shown in any other list. */
   trash: Trash
+  /** The focus timer, so it follows her from device to device */
+  focus: FocusTimer
 }
 
 export type Draft = Partial<Omit<Task, 'id' | 'createdAt'>> & { title: string }
@@ -545,6 +574,7 @@ export function emptyData(): Data {
     hiddenExternal: [],
     reviews: {},
     trash: { tasks: [], notes: [] },
+    focus: idleFocus,
   }
 }
 
@@ -866,6 +896,64 @@ export const ops = {
   hideExternal: (d: Data, a: { key: string }): Data =>
     typeof a.key !== 'string' || !a.key || (d.hiddenExternal ?? []).includes(a.key) ? d : { ...d, hiddenExternal: [...(d.hiddenExternal ?? []), a.key].slice(-HIDDEN_EXTERNAL_MAX) },
   importAll: (_d: Data, a: { data: Data }): Data => normalize(a.data),
+
+  /* The focus timer. `now` is passed in, so every device and the server agree to the millisecond. */
+
+  /** Start a focus block or a break. A focus block brings a fresh `blockId`; starting the same one twice is a no-op. */
+  startFocus: (d: Data, a: { phase: 'focus' | 'break'; minutes: number; now: number; blockId?: string }): Data => {
+    const f = d.focus ?? idleFocus
+    if (a.phase === 'focus' && a.blockId && f.blockId === a.blockId && f.phase !== 'idle') return d
+    const ms = Math.round(Math.min(600, Math.max(1, Number(a.minutes) || 1)) * 60_000)
+    // A new run of focus begins unless the last block ended only moments ago.
+    const fresh = !f.runStart || !f.lastFocusAt || a.now - f.lastFocusAt >= RUN_GAP_MS
+    const run = a.phase === 'focus' ? (fresh ? { runStart: a.now, lastFocusAt: a.now } : { lastFocusAt: a.now }) : {}
+    return {
+      ...d,
+      focus: { ...f, phase: a.phase, blockId: a.phase === 'focus' ? (a.blockId ?? f.blockId) : f.blockId, total: ms, endsAt: a.now + ms, pausedLeft: null, ...run },
+    }
+  },
+  pauseFocus: (d: Data, a: { now: number }): Data => {
+    const f = d.focus ?? idleFocus
+    if (f.phase === 'idle' || f.endsAt == null) return d
+    return { ...d, focus: { ...f, pausedLeft: Math.max(0, f.endsAt - a.now), endsAt: null, ...(f.phase === 'focus' ? { lastFocusAt: a.now } : {}) } }
+  },
+  resumeFocus: (d: Data, a: { now: number }): Data => {
+    const f = d.focus ?? idleFocus
+    if (f.phase === 'idle' || f.pausedLeft == null) return d
+    // A long pause was a real break: the run starts again.
+    const run = f.phase === 'focus' && (!f.lastFocusAt || a.now - f.lastFocusAt >= RUN_GAP_MS) ? { runStart: a.now, lastFocusAt: a.now } : {}
+    return { ...d, focus: { ...f, endsAt: a.now + f.pausedLeft, pausedLeft: null, ...run } }
+  },
+  extendFocus: (d: Data, a: { minutes: number }): Data => {
+    const f = d.focus ?? idleFocus
+    if (f.phase === 'idle') return d
+    const add = Math.round(Math.min(120, Math.max(1, Number(a.minutes) || 1)) * 60_000)
+    return {
+      ...d,
+      focus: { ...f, total: f.total + add, endsAt: f.endsAt != null ? f.endsAt + add : null, pausedLeft: f.pausedLeft != null ? f.pausedLeft + add : null },
+    }
+  },
+  /** Stopped early (any device). */
+  stopFocus: (d: Data, a: { now: number }): Data => {
+    const f = d.focus ?? idleFocus
+    if (f.phase === 'idle') return d
+    return { ...d, focus: { ...f, phase: 'idle', endsAt: null, pausedLeft: null, total: 0, ...(f.phase === 'focus' && f.endsAt != null ? { lastFocusAt: a.now } : {}) } }
+  },
+  /**
+   * The time ran out. `endsAt` names the phase that ended, so a block that was extended or
+   * restarted elsewhere in the meantime is left alone, and two devices finishing it is one finish.
+   */
+  finishFocus: (d: Data, a: { endsAt: number; now: number }): Data => {
+    const f = d.focus ?? idleFocus
+    if (f.phase === 'idle' || f.endsAt !== a.endsAt) return d
+    return { ...d, focus: { ...f, phase: 'idle', endsAt: null, pausedLeft: null, total: 0, ...(f.phase === 'focus' ? { lastFocusAt: a.now } : {}) } }
+  },
+  /** A running focus block belongs to the task it started with; switch tasks between blocks. */
+  setFocusTask: (d: Data, a: { taskId: string | null }): Data => {
+    const f = d.focus ?? idleFocus
+    if (f.phase === 'focus' || f.taskId === a.taskId) return d
+    return { ...d, focus: { ...f, taskId: a.taskId ?? null } }
+  },
 }
 
 export type Ops = typeof ops
@@ -985,6 +1073,30 @@ export function normalize(input: unknown): Data {
     hiddenExternal: Array.isArray(d.hiddenExternal) ? d.hiddenExternal.filter((k) => typeof k === 'string').slice(-HIDDEN_EXTERNAL_MAX) : [],
     reviews: obj(d.reviews) ? Object.fromEntries(Object.entries(d.reviews).filter(([k, v]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === 'string')) : {},
     trash,
+    focus: cleanFocus(d.focus),
+  }
+}
+
+/** A focus timer from anywhere (a backup, a client), or the idle one. */
+export function cleanFocus(x: unknown): FocusTimer {
+  if (!x || typeof x !== 'object') return idleFocus
+  const f = x as Record<string, unknown>
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+  const s = (v: unknown) => (typeof v === 'string' && v ? v : null)
+  const phase: FocusPhase = f.phase === 'focus' || f.phase === 'break' ? f.phase : 'idle'
+  const endsAt = n(f.endsAt)
+  const pausedLeft = n(f.pausedLeft)
+  // Running means either an end time or time left while paused.
+  if (phase !== 'idle' && endsAt == null && pausedLeft == null) return { ...idleFocus, taskId: s(f.taskId) }
+  return {
+    phase,
+    taskId: s(f.taskId),
+    blockId: s(f.blockId),
+    endsAt: phase === 'idle' ? null : endsAt,
+    pausedLeft: phase === 'idle' || endsAt != null ? null : pausedLeft,
+    total: phase === 'idle' ? 0 : Math.max(0, n(f.total) ?? 0),
+    runStart: n(f.runStart),
+    lastFocusAt: n(f.lastFocusAt),
   }
 }
 
