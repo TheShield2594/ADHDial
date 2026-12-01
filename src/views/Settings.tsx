@@ -13,6 +13,9 @@ const SCHEMES = [
   { id: 'lavender' as const, name: 'Lavender', hint: 'Dusty violet, quiet', swatches: ['#F1F3F2', '#7F79B0', '#6E9F82', '#2D3A45'] },
 ]
 
+const DAY_STARTS = Array.from({ length: 13 }, (_, h) => h)
+const hourLabel = (h: number) => (h === 0 ? 'Midnight' : h === 12 ? 'Noon' : new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric' }))
+
 export function Settings() {
   const settings = useStore((s) => s.settings)
   const update = useStore((s) => s.updateSettings)
@@ -134,6 +137,17 @@ export function Settings() {
           <label className="field">
             <span>“Doing” limit per project</span>
             <input type="number" min={1} max={10} value={settings.wipLimit} onChange={(e) => update({ wipLimit: Math.max(1, +e.target.value || 3) })} />
+          </label>
+          <label className="field">
+            <span>My day starts at</span>
+            <select value={settings.dayStartsAt} onChange={(e) => update({ dayStartsAt: Number(e.target.value) })} aria-describedby="day-start-hint">
+              {DAY_STARTS.map((h) => (
+                <option key={h} value={h}>
+                  {hourLabel(h)}
+                </option>
+              ))}
+            </select>
+            <small id="day-start-hint" className="muted">Up late? Until then it still counts as the day before, so your wind-down, wins and check-in stay together.</small>
           </label>
         </div>
       </section>

@@ -198,3 +198,56 @@ test('repeating tasks: created over MCP, stored in the database, next copy on co
   assert.equal((await u('/api/ops', { method: 'POST', body: { ops: Array.from({ length: 501 }, () => ({ type: 'unplan', args: { id: 'x' } })) } })).status, 400)
   assert.equal((await u('/api/ops', { method: 'POST', body: { ops: [{ type: 'saveShutdown', args: { day: '2026-01-01', text: 'x'.repeat(11 * 1024 * 1024) } }] } })).status, 413)
 })
+
+test('issue fixes: op validation, quiet no-ops, invite emails, day start, carries', async () => {
+  const a = agent()
+  assert.equal((await a('/api/auth/login', { method: 'POST', body: { email: 'a@x.com', password: 'password123' } })).status, 200)
+  const ops = (...list) => a('/api/ops', { method: 'POST', body: { ops: list } })
+
+  // A malformed patch is refused whole, and nothing in memory or on disk changes.
+  await ops({ type: 'addTask', args: { id: 'v1', now: 1, draft: { title: 'Valid' } } })
+  const before = (await a('/api/state')).body
+  const r = await ops({ type: 'updateTask', args: { id: 'v1', patch: { title: 'ok' } } }, { type: 'updateTask', args: { id: 'v1', patch: { steps: null } } })
+  assert.equal(r.status, 400)
+  assert.match(r.body.error, /steps/)
+  const st = (await a('/api/state')).body
+  assert.equal(st.version, before.version)
+  assert.equal(st.data.tasks.find((t) => t.id === 'v1').title, 'Valid')
+
+  // A batch that changes nothing keeps the version, so other devices don't refetch.
+  const v = (await ops({ type: 'addTask', args: { id: 'v1', now: 1, draft: { title: 'Valid' } } })).body.version
+  assert.equal(v, before.version)
+  assert.equal((await a(`/api/state?since=${v}`)).status, 204)
+  assert.equal((await ops({ type: 'updateTask', args: { id: 'v1', patch: { title: 'Changed' } } })).body.version, v + 1)
+
+  // An invite made out to an email only works for that email.
+  const code = (await a('/api/admin/invites', { method: 'POST', body: { email: 'c@x.com' } })).body.url.split('/invite/')[1]
+  const c = agent()
+  const wrong = await c('/api/auth/register', { method: 'POST', body: { email: 'other@x.com', password: 'password123', invite: code } })
+  assert.equal(wrong.status, 403)
+  assert.equal((await c('/api/auth/register', { method: 'POST', body: { email: 'C@x.com', password: 'password123', invite: code } })).status, 200)
+
+  // The session cookie is only re-sent when its expiry slides, not on every request.
+  const raw = await fetch(`${B}/api/state`, { headers: { cookie: `adhdial_sid=${(await signIn('a@x.com')).sid}` } })
+  assert.equal(raw.status, 200)
+  assert.equal(raw.headers.get('set-cookie'), null)
+
+  // Day start is stored and validated; carries survive the database round trip.
+  assert.equal((await ops({ type: 'updateSettings', args: { patch: { dayStartsAt: 'late' } } })).status, 400)
+  assert.equal((await ops({ type: 'updateSettings', args: { patch: { dayStartsAt: 5 } } })).body.data.settings.dayStartsAt, 5)
+  const d = (await ops(
+    { type: 'addTask', args: { id: 'old', now: 1, draft: { title: 'Old plan', status: 'next', plannedFor: '2026-01-01' } } },
+    { type: 'carryForward', args: { id: 'old', today: '2026-01-05' } },
+  )).body.data
+  const old = d.tasks.find((t) => t.id === 'old')
+  assert.equal(old.rolledOver, 1)
+  assert.equal(old.carriedFrom, '2026-01-01')
+  const db = new DatabaseSync(path.join(dir, 'adhdial.db'))
+  assert.equal(db.prepare("SELECT carried_from FROM tasks WHERE id = 'old'").get().carried_from, '2026-01-01')
+  db.close()
+})
+
+async function signIn(email) {
+  const r = await fetch(`${B}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'password123' }) })
+  return { sid: r.headers.get('set-cookie').split(';')[0].split('=')[1] }
+}

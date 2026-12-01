@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { applyOp, dayKey, defaultSettings, safeRepeat, seedData, type CheckIn, type Data, type FocusLog, type Note, type Op, type Project, type Settings, type Task } from '../shared/model.ts'
+import { applyOp, defaultSettings, logicalDay, safeRepeat, seedData, type CheckIn, type Data, type FocusLog, type Note, type Op, type Project, type Settings, type Task } from '../shared/model.ts'
 
 export const uid = () => randomUUID().replace(/-/g, '').slice(0, 12)
 export const secret = (bytes = 32) => randomBytes(bytes).toString('base64url')
@@ -141,6 +141,10 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE tasks ADD COLUMN repeat TEXT;
   `,
+  // The plan day already counted as a carry.
+  `
+  ALTER TABLE tasks ADD COLUMN carried_from TEXT;
+  `,
 ]
 
 /* ───────────── row mapping ───────────── */
@@ -173,6 +177,7 @@ const taskFromRow = (r: Row): Task => ({
   due: strOrNull(r.due),
   leftOff: str(r.left_off),
   rolledOver: num(r.rolled_over),
+  carriedFrom: strOrNull(r.carried_from),
   createdAt: num(r.created_at),
   doneAt: numOrNull(r.done_at),
   source: json<Task['source']>(r.source, null),
@@ -257,7 +262,7 @@ export class DB {
     const now = Date.now()
     this.tx(() => {
       this.run('INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES (?,?,?,?,?,?)', id, u.email.trim(), u.name.trim(), u.passwordHash, u.role, now)
-      const data = initial ?? seedData(dayKey(), uid, now)
+      const data = initial ?? seedData(logicalDay(), uid, now)
       data.settings = { ...data.settings, name: data.settings.name || u.name.trim().split(' ')[0] }
       this.run('INSERT INTO user_state (user_id, version, onboarded, settings) VALUES (?,?,?,?)', id, 0, 0, JSON.stringify(data.settings))
       this.writeDiff(id, emptyish(), data)
@@ -285,8 +290,8 @@ export class DB {
     this.run('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, user_agent) VALUES (?,?,?,?,?)', sha256(token), userId, now, now + ttlMs, userAgent.slice(0, 200))
     return token
   }
-  /** Returns the user and slides the expiry forward. */
-  sessionUser(token: string, ttlMs: number): User | null {
+  /** Returns the user, and slides the expiry forward once it's past halfway (`renewed`). */
+  sessionUser(token: string, ttlMs: number): { user: User; renewed: boolean } | null {
     const h = sha256(token)
     const r = this.get('SELECT user_id, expires_at FROM sessions WHERE token_hash = ?', h)
     if (!r) return null
@@ -294,8 +299,11 @@ export class DB {
       this.run('DELETE FROM sessions WHERE token_hash = ?', h)
       return null
     }
-    if (num(r.expires_at) - Date.now() < ttlMs / 2) this.run('UPDATE sessions SET expires_at = ? WHERE token_hash = ?', Date.now() + ttlMs, h)
-    return this.userById(str(r.user_id))
+    const user = this.userById(str(r.user_id))
+    if (!user) return null
+    const renewed = num(r.expires_at) - Date.now() < ttlMs / 2
+    if (renewed) this.run('UPDATE sessions SET expires_at = ? WHERE token_hash = ?', Date.now() + ttlMs, h)
+    return { user, renewed }
   }
   deleteSession = (token: string) => this.run('DELETE FROM sessions WHERE token_hash = ?', sha256(token))
   deleteSessionsFor = (userId: string, exceptToken?: string) =>
@@ -391,15 +399,21 @@ export class DB {
     return entry
   }
 
+  /** "Today" for this person: their timezone, and their own hour for when a day starts. */
   today(userId: string) {
-    return dayKey(new Date(), this.load(userId).data.settings.timezone || undefined)
+    const s = this.load(userId).data.settings
+    return logicalDay(new Date(), s.timezone || undefined, s.dayStartsAt)
   }
 
-  /** Apply ops for a user and persist only what changed, in one transaction. */
+  /**
+   * Apply ops for a user and persist only what changed, in one transaction. A batch that changes
+   * nothing keeps the version, so other devices aren't told to fetch everything again.
+   */
   apply(userId: string, ops: Op[]) {
     const cur = this.load(userId)
     let next = cur.data
     for (const op of ops) next = applyOp(next, op)
+    if (sameData(cur.data, next)) return cur
     const version = cur.version + 1
     this.tx(() => {
       this.writeDiff(userId, cur.data, next)
@@ -417,8 +431,8 @@ export class DB {
   private writeDiff(userId: string, a: Data, b: Data) {
     diff(a.tasks, b.tasks, (t) =>
       this.run(
-        `INSERT OR REPLACE INTO tasks (user_id, id, title, notes, status, project_id, energy, estimate, spent, steps, planned_for, big, due, left_off, rolled_over, created_at, done_at, source, repeat)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT OR REPLACE INTO tasks (user_id, id, title, notes, status, project_id, energy, estimate, spent, steps, planned_for, big, due, left_off, rolled_over, created_at, done_at, source, repeat, carried_from)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         userId,
         str(t.id),
         str(t.title),
@@ -438,6 +452,7 @@ export class DB {
         numOrNull(t.doneAt),
         t.source ? JSON.stringify(t.source) : null,
         safeRepeat(t.repeat) ? JSON.stringify(safeRepeat(t.repeat)) : null,
+        strOrNull(t.carriedFrom),
       ),
       (id) => this.run('DELETE FROM tasks WHERE user_id = ? AND id = ?', userId, id),
     )
@@ -488,6 +503,41 @@ export class DB {
 
 function emptyish(): Data {
   return { tasks: [], projects: [], notes: [], checkIns: {}, focusLog: [], shutdowns: {}, settings: { ...defaultSettings }, onboarded: false, hiddenExternal: [] }
+}
+
+/** Same keys, and every value identical (`===`). */
+function shallowSame(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
+  const ka = Object.keys(a)
+  const kb = Object.keys(b)
+  return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && (a as Row)[k] === (b as Row)[k])
+}
+
+/**
+ * Did a batch of ops change anything? Ops are immutable updates that rebuild the containers
+ * (a new tasks array, a new settings object…) even when nothing in them changed, so compare
+ * one level down: each record, entity and setting has to be the same.
+ */
+function sameData(a: Data, b: Data): boolean {
+  if (a === b) return true
+  const list = <T,>(x: T[], y: T[]) => x === y || (x.length === y.length && x.every((v, i) => shallowSame(v, y[i])))
+  const rec = <T,>(x: Record<string, T>, y: Record<string, T>) => {
+    if (x === y) return true
+    const kx = Object.keys(x)
+    return kx.length === Object.keys(y).length && kx.every((k) => Object.hasOwn(y, k) && shallowSame(x[k], y[k]))
+  }
+  return (
+    list(a.tasks, b.tasks) &&
+    list(a.projects, b.projects) &&
+    list(a.notes, b.notes) &&
+    list(a.focusLog, b.focusLog) &&
+    list(a.hiddenExternal ?? [], b.hiddenExternal ?? []) &&
+    rec(a.checkIns, b.checkIns) &&
+    rec(a.shutdowns, b.shutdowns) &&
+    shallowSame(a.settings, b.settings) &&
+    a.onboarded === b.onboarded
+  )
 }
 
 function diff<T extends { id: string }>(a: T[], b: T[], upsert: (x: T) => void, remove: (id: string) => void) {

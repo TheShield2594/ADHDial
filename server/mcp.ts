@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { addDays, ENERGIES, externalDraft, freshExternal, repeatLabel, REPEAT_UNITS, safeTimeZone, STATUSES, suggestTasks, type Data, type Energy, type Op, type Repeat, type Task } from '../shared/model.ts'
+import { addDays, carryCount, ENERGIES, logicalDay, externalDraft, freshExternal, repeatLabel, REPEAT_UNITS, safeTimeZone, STATUSES, suggestTasks, type Data, type Energy, type Op, type Repeat, type Task } from '../shared/model.ts'
 import type { DB } from './db.ts'
 import { uid } from './db.ts'
 import type { ComposioHub } from './composio.ts'
@@ -39,6 +39,8 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
   const server = new McpServer({ name: 'adhdial', version: '1.0.0' }, { instructions: INSTRUCTIONS })
 
   const tz = () => safeTimeZone(db.data.settings.timezone)
+  /** The day (in their timezone, with their day-start hour) that a timestamp belongs to. */
+  const dayOf = (ms: number) => logicalDay(new Date(ms), tz(), db.data.settings.dayStartsAt)
   const now = () => Date.now()
   const apply = (...ops: Op[]) => db.apply(ops).data
 
@@ -61,7 +63,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
     big3: t.big || undefined,
     due: t.due,
     left_off: t.leftOff || undefined,
-    carried_over_times: t.rolledOver || undefined,
+    carried_over_times: carryCount(t, db.today()) || undefined,
     repeats: t.repeat ? repeatLabel(t.repeat) : undefined,
     steps: t.steps.length ? t.steps.map((s) => `${s.done ? '[x]' : '[ ]'} ${s.text} (${s.id})`) : undefined,
     notes: t.notes || undefined,
@@ -163,8 +165,8 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
       const d = db.data
       const today = db.today()
       const planned = d.tasks.filter((t) => t.plannedFor === today && t.status !== 'done')
-      const doneToday = d.tasks.filter((t) => t.doneAt && new Date(t.doneAt).toLocaleDateString('en-CA', { timeZone: tz() }) === today)
-      const focusMin = d.focusLog.filter((f) => new Date(f.at).toLocaleDateString('en-CA', { timeZone: tz() }) === today).reduce((a, f) => a + f.minutes, 0)
+      const doneToday = d.tasks.filter((t) => t.doneAt && dayOf(t.doneAt) === today)
+      const focusMin = d.focusLog.filter((f) => dayOf(f.at) === today).reduce((a, f) => a + f.minutes, 0)
       const remaining = planned.reduce((a, t) => a + Math.max(0, (t.estimate ?? 0) - t.spent), 0)
       return {
         date: today,
@@ -347,7 +349,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
       const op = complete(t)
       const d = apply(op)
       const today = db.today()
-      const n = d.tasks.filter((x) => x.doneAt && new Date(x.doneAt).toLocaleDateString('en-CA', { timeZone: tz() }) === today).length
+      const n = d.tasks.filter((x) => x.doneAt && dayOf(x.doneAt) === today).length
       const next = op.args.nextId ? d.tasks.find((x) => x.id === op.args.nextId) : undefined
       return `Done: "${t.title}". That's ${n} win${n === 1 ? '' : 's'} today.${next ? ` It repeats, so the next one is planned for ${next.plannedFor ?? next.due}.` : ''}`
     }),
@@ -458,7 +460,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
       return {
         days,
         done_count: done.length,
-        done: done.map((t) => ({ title: t.title, on: new Date(t.doneAt!).toLocaleDateString('en-CA', { timeZone: tz() }) })),
+        done: done.map((t) => ({ title: t.title, on: dayOf(t.doneAt!) })),
         focus_minutes: d.focusLog.filter((f) => f.at >= since).reduce((a, f) => a + f.minutes, 0),
         estimate_multiplier: cal.length >= 3 ? +(cal.reduce((a, t) => a + t.spent / t.estimate!, 0) / cal.length).toFixed(2) : null,
       }
@@ -597,7 +599,9 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
       }
       if (/^\d{1,2}:\d{2}$/.test(start)) {
         validTime(start)
-        at = zoned(db.today(), start, tz())
+        // Times before their day starts (say 1:30 with a 4 am start) are later tonight, not this morning.
+        const tonight = Number(start.split(':')[0]) < db.data.settings.dayStartsAt
+        at = zoned(tonight ? addDays(db.today(), 1) : db.today(), start, tz())
       } else if (/^\d{4}-\d{2}-\d{2}[ T]\d{1,2}:\d{2}$/.test(start)) {
         validDate(start.slice(0, 10))
         validTime(start.slice(11))
@@ -607,7 +611,7 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
       if (!cal.configured) throw new UserError('Calendar is not connected (Composio not configured on the server).')
       const mins = minutes ?? Math.max(15, (t.estimate ?? 30) - t.spent)
       await cal.createEvent({ title: `🎯 ${t.title}`, start: at, minutes: mins, description: 'Time block from ADHDial', timezone: tz() })
-      const day = at.toLocaleDateString('en-CA', { timeZone: tz() })
+      const day = dayOf(at.getTime())
       // Same planning op as "today", aimed at the block's day, so the Big 3 limit applies to that day.
       apply({ type: 'planForToday', args: { id: t.id, today: day, big: t.big } })
       return `Blocked ${mins} min for "${t.title}" at ${fmtTime(at.toISOString(), tz())} on ${day}.`

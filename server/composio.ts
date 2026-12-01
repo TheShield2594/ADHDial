@@ -108,6 +108,11 @@ export class ComposioHub {
     if (!b) this.bridges.set(userId, (b = new AppBridge(this, `${this.prefix}-${userId}`)))
     return b
   }
+
+  /** Drop the cached bridge of a deleted account. */
+  forget(userId: string) {
+    this.bridges.delete(userId)
+  }
 }
 
 export class AppBridge {
@@ -184,6 +189,16 @@ export class AppBridge {
     this.accounts = null
     this.itemCache = null
     this.cache.clear()
+  }
+
+  /** Remove every connection this person has (when their account is deleted). */
+  async disconnectAll(): Promise<void> {
+    if (!this.c) return
+    for (const ids of (await this.connected(true)).values()) for (const id of ids) await this.need().connectedAccounts.delete(id)
+    this.accounts = null
+    this.itemCache = null
+    this.cache.clear()
+    this.mcpSession = null
   }
 
   /** Hosted Composio MCP endpoint for this user — paste it into Grok next to ADHDial's. */

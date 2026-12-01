@@ -81,6 +81,15 @@ export function TaskDrawer() {
   const [step, setStep] = useState('')
   const [blocking, setBlocking] = useState(false)
   const titleRef = useRef<HTMLTextAreaElement>(null)
+  const openAt = useUI((s) => s.openAt)
+  const stepRef = useRef<HTMLInputElement>(null)
+
+  // Opened to break it down: go straight to the "Add a step" box.
+  useEffect(() => {
+    if (!id || openAt !== 'steps' || !stepRef.current) return
+    stepRef.current.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+    stepRef.current.focus({ preventScroll: true })
+  }, [id, openAt])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close(null)
@@ -171,7 +180,7 @@ export function TaskDrawer() {
               }}
             >
               <Plus size={16} />
-              <input value={step} onChange={(e) => setStep(e.target.value)} placeholder="Add a step…" aria-label="Add a step" />
+              <input ref={stepRef} value={step} onChange={(e) => setStep(e.target.value)} placeholder="Add a step…" aria-label="Add a step" />
             </form>
             {task.steps.length === 0 && (
               <div className="starter">

@@ -46,6 +46,15 @@ export function setTaskStatus(id: string, status: Status) {
   s().updateTask(id, { status })
 }
 
+/** Park it in Someday, no date. Undo puts its plan back. */
+export function parkSomeday(id: string) {
+  const t = s().tasks.find((x) => x.id === id)
+  if (!t || t.status === 'done') return
+  const before = { status: t.status, plannedFor: t.plannedFor, big: t.big }
+  s().updateTask(id, { status: 'someday', plannedFor: null, big: false })
+  toast(`Parked “${short(t.title)}” in Someday`, () => s().updateTask(id, before))
+}
+
 export function deleteNote(id: string) {
   const note = s().notes.find((n) => n.id === id)
   if (!note) return

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Archive, ArrowLeft, Plus, Trash2 } from 'lucide-react'
 import { projectColor } from '../../shared/model'
 import { useStore, type Project, type Status, type Task } from '../store'
@@ -16,6 +16,104 @@ const COLUMNS: { status: Status; label: string; hint: string }[] = [
   { status: 'doing', label: 'Doing', hint: 'Keep this short' },
   { status: 'done', label: 'Done', hint: 'Look at you go' },
 ]
+
+/** The column a task shows in (brain-dump items wait in "Up next"). */
+const columnOf = (t: Task): Status => (t.status === 'inbox' ? 'next' : t.status)
+
+type Drag = { id: string; x: number; y: number }
+type Pending = { id: string; x: number; y: number; touch: boolean; timer?: number; active: boolean }
+
+/**
+ * Drag cards with pointer events, so mouse, pen and touch all work. A mouse drag starts after a
+ * small move; on touch, press and hold a card for a moment (a quick swipe still scrolls).
+ */
+function useCardDrag(onDrop: (id: string, to: Status) => void) {
+  const [drag, setDrag] = useState<Drag | null>(null)
+  const [over, setOver] = useState<Status | null>(null)
+  const pending = useRef<Pending | null>(null)
+  const activateRef = useRef<(x: number, y: number) => void>(() => {})
+  const swallowClick = useRef(false)
+  const dropRef = useRef(onDrop)
+  dropRef.current = onDrop
+
+  useEffect(() => {
+    const columnAt = (x: number, y: number) => (document.elementFromPoint(x, y)?.closest('[data-column]') as HTMLElement | null)?.dataset.column as Status | undefined
+    const activate = (x: number, y: number) => {
+      const p = pending.current
+      if (!p) return
+      p.active = true
+      setDrag({ id: p.id, x, y })
+      setOver(columnAt(x, y) ?? null)
+    }
+    activateRef.current = activate
+    const end = () => {
+      const p = pending.current
+      if (p?.timer) clearTimeout(p.timer)
+      pending.current = null
+      setDrag(null)
+      setOver(null)
+    }
+    const move = (e: PointerEvent) => {
+      const p = pending.current
+      if (!p) return
+      const far = Math.hypot(e.clientX - p.x, e.clientY - p.y)
+      if (!p.active) {
+        if (p.touch) {
+          if (far > 8) end() // moved before the hold finished: it's a scroll, not a drag
+        } else if (far > 5) activate(e.clientX, e.clientY)
+        return
+      }
+      setDrag({ id: p.id, x: e.clientX, y: e.clientY })
+      setOver(columnAt(e.clientX, e.clientY) ?? null)
+    }
+    const up = (e: PointerEvent) => {
+      const p = pending.current
+      if (p?.active) {
+        swallowClick.current = true // the click that follows a drop must not open the card
+        const to = columnAt(e.clientX, e.clientY)
+        if (to) dropRef.current(p.id, to)
+      }
+      end()
+    }
+    // While a touch drag is on, the page must not scroll under the finger.
+    const touchMove = (e: TouchEvent) => pending.current?.active && e.preventDefault()
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && pending.current && end()
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', end)
+    window.addEventListener('touchmove', touchMove, { passive: false })
+    window.addEventListener('keydown', key)
+    return () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', end)
+      window.removeEventListener('touchmove', touchMove)
+      window.removeEventListener('keydown', key)
+      end()
+    }
+  }, [])
+
+  const cardProps = (id: string) => ({
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.button !== 0 || pending.current) return
+      // Buttons, checkboxes and the "Move to" menu keep working as themselves.
+      if ((e.target as HTMLElement).closest('button, input, select, textarea, a')) return
+      const touch = e.pointerType === 'touch'
+      const p: Pending = { id, x: e.clientX, y: e.clientY, touch, active: false }
+      if (touch) p.timer = window.setTimeout(() => pending.current === p && activateRef.current(p.x, p.y), 350)
+      pending.current = p
+    },
+    onClickCapture: (e: React.MouseEvent) => {
+      if (!swallowClick.current) return
+      swallowClick.current = false
+      e.stopPropagation()
+      e.preventDefault()
+    },
+    onContextMenu: (e: React.MouseEvent) => pending.current?.touch && e.preventDefault(),
+  })
+
+  return { drag, over, cardProps }
+}
 
 function NewProject({ onDone }: { onDone: () => void }) {
   const addProject = useStore((s) => s.addProject)
@@ -58,8 +156,10 @@ function Board({ project }: { project: Project }) {
   const allTasks = useStore((s) => s.tasks)
   const settings = useStore((s) => s.settings)
   const { addTask, updateProject } = useStore()
-  const [drag, setDrag] = useState<string | null>(null)
-  const [over, setOver] = useState<Status | null>(null)
+  const { drag, over, cardProps } = useCardDrag((id, to) => {
+    const t = useStore.getState().tasks.find((x) => x.id === id)
+    if (t && columnOf(t) !== to) setTaskStatus(id, to)
+  })
   const [adding, setAdding] = useState<Status | null>(null)
   const [title, setTitle] = useState('')
   const tasks = allTasks.filter((t) => t.projectId === project.id)
@@ -119,17 +219,9 @@ function Board({ project }: { project: Project }) {
           return (
             <section
               key={c.status}
-              className={`column ${over === c.status ? 'over' : ''} ${overLimit ? 'over-limit' : ''}`}
-              onDragOver={(e) => {
-                e.preventDefault()
-                setOver(c.status)
-              }}
-              onDragLeave={() => setOver(null)}
-              onDrop={() => {
-                if (drag) setTaskStatus(drag, c.status)
-                setDrag(null)
-                setOver(null)
-              }}
+              data-column={c.status}
+              aria-label={c.label}
+              className={`column ${drag && over === c.status ? 'over' : ''} ${overLimit ? 'over-limit' : ''}`}
             >
               <header>
                 <h3>{c.label}</h3>
@@ -141,8 +233,18 @@ function Board({ project }: { project: Project }) {
               <p className="muted small">{overLimit ? 'Too many plates spinning — finish or park one?' : c.hint}</p>
               <div className="col-items">
                 {items.slice(0, c.status === 'done' ? 12 : undefined).map((t) => (
-                  <div key={t.id} draggable onDragStart={() => setDrag(t.id)} onDragEnd={() => setDrag(null)} className={drag === t.id ? 'dragging' : ''}>
+                  <div key={t.id} className={`board-card ${drag?.id === t.id ? 'dragging' : ''}`} {...cardProps(t.id)}>
                     <TaskRow task={t} showPlan hideProject />
+                    <label className="card-move">
+                      <span>Move to</span>
+                      <select value={columnOf(t)} onChange={(e) => setTaskStatus(t.id, e.target.value as Status)} aria-label={`Move “${t.title}” to`}>
+                        {COLUMNS.map((o) => (
+                          <option key={o.status} value={o.status}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                   </div>
                 ))}
               </div>
@@ -168,7 +270,12 @@ function Board({ project }: { project: Project }) {
           )
         })}
       </div>
-      <p className="muted small center">Drag cards between columns, or open one to change where it lives.</p>
+      {drag && (
+        <div className="drag-ghost" style={{ left: drag.x, top: drag.y }} aria-hidden="true">
+          {tasks.find((t) => t.id === drag.id)?.title}
+        </div>
+      )}
+      <p className="muted small center">Drag a card to another column (on a touch screen, press and hold it first), or use its “Move to” menu.</p>
     </div>
   )
 }
