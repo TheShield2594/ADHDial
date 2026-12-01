@@ -28,6 +28,8 @@ export interface Step {
 export interface Repeat {
   every: number
   unit: 'day' | 'weekday' | 'week' | 'month'
+  /** Monthly rules: the day of the month they're for, so the 31st stays the 31st after a short month */
+  day?: number
   next?: string
 }
 export const REPEAT_UNITS: Repeat['unit'][] = ['day', 'weekday', 'week', 'month']
@@ -219,10 +221,25 @@ export function safeRepeat(r: unknown): Repeat | null {
   const x = r as Record<string, unknown>
   if (!REPEAT_UNITS.includes(x.unit as Repeat['unit'])) return null
   const every = typeof x.every === 'number' && Number.isFinite(x.every) ? Math.min(365, Math.max(1, Math.round(x.every))) : 1
-  return { every, unit: x.unit as Repeat['unit'], ...(typeof x.next === 'string' && x.next ? { next: x.next } : {}) }
+  const day = x.unit === 'month' && typeof x.day === 'number' && Number.isInteger(x.day) && x.day >= 1 && x.day <= 31 ? x.day : undefined
+  return {
+    every,
+    unit: x.unit as Repeat['unit'],
+    ...(day ? { day } : {}),
+    ...(typeof x.next === 'string' && x.next ? { next: x.next } : {}),
+  }
 }
 
-/** One step of a repeat rule from `key`. Months keep the day, clamped to the month's end (Jan 31 → Feb 28). */
+/** `n` months after `key`'s month, on `day` (or that month's last day when it's shorter). */
+function addMonths(key: string, n: number, day: number): string {
+  const [y, m] = key.split('-').map(Number)
+  const first = new Date(Date.UTC(y, m - 1 + n, 1))
+  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate()
+  first.setUTCDate(Math.min(day, last))
+  return first.toISOString().slice(0, 10)
+}
+
+/** One step of a day/weekday/week rule from `key`. */
 function stepRepeat(key: string, r: Repeat): string {
   const n = Math.max(1, r.every)
   if (r.unit === 'day') return addDays(key, n)
@@ -235,25 +252,30 @@ function stepRepeat(key: string, r: Repeat): string {
     }
     return k
   }
-  const [y, m, d] = key.split('-').map(Number)
-  const first = new Date(Date.UTC(y, m - 1 + n, 1))
-  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate()
-  first.setUTCDate(Math.min(d, last))
-  return first.toISOString().slice(0, 10)
+  return addDays(key, 7 * n)
 }
 
 /**
- * The next date a repeating task is due back, counted from its schedule (`anchor`) so a monthly
- * bill stays on the 1st, but never today or earlier: missed ones are skipped, never piled up.
+ * The next date a repeating task is due back: at least one step after its schedule (`anchor`), so
+ * a monthly bill stays on the 1st, and never today or earlier, so missed ones are skipped, never
+ * piled up. Months are counted from the anchor's month on the rule's day (Jan 31 → Feb 28 → Mar 31).
  */
 export function nextOccurrence(r: Repeat, anchor: string, today: string): string {
-  let k = anchor
-  for (let i = 0; i < 2000 && k <= today; i++) k = stepRepeat(k, r)
+  if (r.unit === 'month') {
+    const day = r.day ?? Number(anchor.slice(8, 10))
+    for (let i = 1; i < 2000; i++) {
+      const k = addMonths(anchor, i * Math.max(1, r.every), day)
+      if (k > today) return k
+    }
+    return addDays(today, 1)
+  }
+  let k = stepRepeat(anchor, r)
+  for (let i = 0; i < 5000 && k <= today; i++) k = stepRepeat(k, r)
   return k > today ? k : addDays(today, 1)
 }
 
 export function repeatLabel(r: Repeat): string {
-  if (r.unit === 'weekday') return 'Every weekday'
+  if (r.unit === 'weekday') return r.every === 1 ? 'Every weekday' : `Every ${r.every} weekdays`
   if (r.every === 1) return { day: 'Every day', week: 'Every week', month: 'Every month' }[r.unit]
   return `Every ${r.every} ${r.unit}s`
 }
@@ -275,8 +297,28 @@ function nextRepeat(t: Task, r: Repeat, nextId: string, today: string, now: numb
     steps: t.steps.map((s, i) => ({ id: `${nextId}-${i}`, text: s.text, done: false })),
     plannedFor,
     due: shift(t.due),
-    repeat: { every: r.every, unit: r.unit },
+    repeat: { every: r.every, unit: r.unit, ...(r.unit === 'month' ? { day: r.day ?? Number(anchor.slice(8, 10)) } : {}) },
   })
+}
+
+/**
+ * A copy a repeating task left behind that nobody has touched since, so taking it back loses
+ * nothing. Started, edited, timed or partly-ticked copies are never removed.
+ */
+function isUntouchedCopy(copy: Task, original: Task): boolean {
+  return (
+    (copy.status === 'next' || copy.status === 'someday') &&
+    !copy.big &&
+    copy.spent === 0 &&
+    copy.leftOff === '' &&
+    copy.title === original.title &&
+    copy.notes === original.notes &&
+    copy.projectId === original.projectId &&
+    copy.energy === original.energy &&
+    copy.estimate === original.estimate &&
+    copy.steps.length === original.steps.length &&
+    copy.steps.every((s, i) => !s.done && s.text === original.steps[i]?.text)
+  )
 }
 
 /* ───────────── connected apps ───────────── */
@@ -394,8 +436,13 @@ export const ops = {
     const { id: _ignore, createdAt: _c, ...patch } = a.patch
     void _ignore
     void _c
-    if ('repeat' in patch) patch.repeat = safeRepeat(patch.repeat)
-    return mapTask(d, a.id, (t) => ({ ...t, ...patch }))
+    return mapTask(d, a.id, (t) => {
+      if (!('repeat' in patch)) return { ...t, ...patch }
+      // Changing the rule of a finished task keeps its link to the copy it left behind.
+      const r = safeRepeat(patch.repeat)
+      const next = t.repeat?.next
+      return { ...t, ...patch, repeat: r && next ? { ...r, next } : r }
+    })
   },
   deleteTask: (d: Data, a: { id: string }): Data => ({ ...d, tasks: d.tasks.filter((t) => t.id !== a.id) }),
   /** Undo: put a task back exactly as it was (a no-op if it's still there). */
@@ -414,17 +461,31 @@ export const ops = {
     const next = nextRepeat(t, r, a.nextId, a.today, a.now)
     return { ...d, tasks: [next, ...d.tasks.map((x) => (x.id === a.id ? { ...done, repeat: { ...r, next: a.nextId! } } : x))] }
   },
-  /** Not done after all. For a repeating task, the copy it left behind goes away again (unless it's been started). */
-  reopenTask: (d: Data, a: { id: string }): Data => {
+  /**
+   * Not done after all. For a repeating task, the copy it left behind goes away again, unless
+   * it's been started or edited. `restore` (from Undo) puts back the status, step ticks and
+   * breadcrumb it had before; steps added since are kept.
+   */
+  reopenTask: (d: Data, a: { id: string; restore?: { status?: Status; steps?: Record<string, boolean>; leftOff?: string } }): Data => {
     const t = d.tasks.find((x) => x.id === a.id)
     if (!t) return d
     const nextId = t.repeat?.next
     const spawned = nextId ? d.tasks.find((x) => x.id === nextId) : undefined
-    const untouched = spawned && spawned.status !== 'done' && spawned.spent === 0 && !spawned.steps.some((s) => s.done)
-    const tasks = d.tasks
-      .filter((x) => !(untouched && x.id === nextId))
-      .map((x) => (x.id === a.id ? { ...x, status: 'next' as const, doneAt: null, repeat: x.repeat ? { every: x.repeat.every, unit: x.repeat.unit } : null } : x))
-    return { ...d, tasks }
+    const drop = !!spawned && isUntouchedCopy(spawned, t)
+    const r = a.restore ?? {}
+    const status: Status = r.status && STATUSES.includes(r.status) && r.status !== 'done' ? r.status : 'next'
+    const ticks = r.steps && typeof r.steps === 'object' ? r.steps : null
+    const { next: _n, ...rule } = t.repeat ?? { every: 1, unit: 'day' as const }
+    void _n
+    const reopened: Task = {
+      ...t,
+      status,
+      doneAt: null,
+      repeat: t.repeat ? rule : null,
+      steps: ticks ? t.steps.map((s) => (s.id in ticks ? { ...s, done: !!ticks[s.id] } : s)) : t.steps,
+      ...(typeof r.leftOff === 'string' ? { leftOff: r.leftOff } : {}),
+    }
+    return { ...d, tasks: d.tasks.filter((x) => !(drop && x.id === nextId)).map((x) => (x.id === a.id ? reopened : x)) }
   },
   toggleStep: (d: Data, a: { taskId: string; stepId: string }): Data =>
     mapTask(d, a.taskId, (t) => ({ ...t, steps: t.steps.map((s) => (s.id === a.stepId ? { ...s, done: !s.done } : s)) })),
@@ -518,9 +579,11 @@ export function applyOp(d: Data, op: Op): Data {
 /** The ops at the front of the queue that fit in one request. Always at least one. */
 export function takeBatch<T>(pending: T[], limit: number, maxBytes: number): T[] {
   const out: T[] = []
-  let bytes = 0
+  // Real request size: UTF-8 bytes of {"ops":[…]}, commas included (non-Latin text is 2–4 bytes a character).
+  const enc = new TextEncoder()
+  let bytes = '{"ops":[]}'.length
   for (const op of pending) {
-    const n = JSON.stringify(op).length
+    const n = enc.encode(JSON.stringify(op)).length + (out.length ? 1 : 0)
     if (out.length >= limit || (out.length && bytes + n > maxBytes)) break
     out.push(op)
     bytes += n

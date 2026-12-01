@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { register } from 'tsx/esm/api'
 
 register()
-const { applyOp, emptyData, enqueueOp, nextOccurrence, normalize, takeBatch } = await import('../shared/model.ts')
+const { applyOp, emptyData, enqueueOp, nextOccurrence, normalize, repeatLabel, takeBatch } = await import('../shared/model.ts')
 
 const run = (d, ...ops) => ops.reduce(applyOp, d)
 const withTask = (task) => run(emptyData(), { type: 'addTask', args: { id: 't', now: 1, draft: { status: 'next', ...task } } })
@@ -57,7 +57,7 @@ test('completing a repeating task leaves a fresh copy; un-ticking takes it back'
   assert.equal(next.due, '2027-01-01')
   assert.equal(next.plannedFor, '2026-12-31', 'planned date moves with the due date')
   assert.deepEqual(next.steps.map((s) => s.done), [false])
-  assert.deepEqual(next.repeat, { every: 1, unit: 'month' })
+  assert.deepEqual(next.repeat, { every: 1, unit: 'month', day: 1 })
 
   // Same op again (a retried sync) changes nothing.
   assert.equal(run(d1, { type: 'completeTask', args: { id: 't', now: 11, today: '2026-12-01', nextId: 'n2' } }).tasks.length, 2)
@@ -93,4 +93,37 @@ test('bad repeat rules from a backup or patch are cleaned up', () => {
   assert.deepEqual(d.tasks[1].repeat, { every: 1, unit: 'day' })
   const p = run(withTask({ title: 'z' }), { type: 'updateTask', args: { id: 't', patch: { repeat: 'daily' } } })
   assert.equal(p.tasks[0].repeat, null)
+})
+
+test('review fixes: month day kept, early completion moves on, labels, UTF-8 sizes', () => {
+  assert.equal(nextOccurrence({ every: 1, unit: 'month' }, '2026-01-31', '2026-03-01'), '2026-03-31', 'the 31st survives February')
+  assert.equal(nextOccurrence({ every: 1, unit: 'month', day: 31 }, '2026-02-28', '2026-03-01'), '2026-03-31', 'a copy remembers its day')
+  assert.equal(nextOccurrence({ every: 1, unit: 'week' }, '2026-12-07', '2026-12-01'), '2026-12-14', 'done early: next is one step on, not the same date')
+  assert.equal(repeatLabel({ every: 2, unit: 'weekday' }), 'Every 2 weekdays')
+  const cjk = { type: 'updateNote', args: { id: 'n', now: 1, patch: { body: '漢'.repeat(400) } } }
+  assert.equal(takeBatch([cjk, cjk], 200, 2000).length, 1, '1,200 UTF-8 bytes each, so two do not fit in 2,000')
+
+  const d = run(withTask({ title: 'Rent', due: '2026-01-31', repeat: { every: 1, unit: 'month' } }), { type: 'completeTask', args: { id: 't', now: 1, today: '2026-01-31', nextId: 'n' } })
+  assert.deepEqual(d.tasks.find((t) => t.id === 'n').repeat, { every: 1, unit: 'month', day: 31 })
+})
+
+test('review fixes: started or edited copies survive un-ticking; undo keeps new steps', () => {
+  const base = withTask({ title: 'Plants', repeat: { every: 3, unit: 'day' }, steps: [{ id: 's1', text: 'Fill can', done: false }] })
+  const done = run(base, { type: 'completeTask', args: { id: 't', now: 1, today: '2026-12-01', nextId: 'n' } })
+  for (const patch of [{ status: 'doing' }, { notes: 'use the blue can' }]) {
+    const d = run(done, { type: 'updateTask', args: { id: 'n', patch } }, { type: 'reopenTask', args: { id: 't' } })
+    assert.ok(d.tasks.some((t) => t.id === 'n'), `copy kept after ${JSON.stringify(patch)}`)
+  }
+
+  // Changing the rule of the finished task keeps the link, so the untouched copy still goes away.
+  const changed = run(done, { type: 'updateTask', args: { id: 't', patch: { repeat: { every: 1, unit: 'week' } } } }, { type: 'reopenTask', args: { id: 't' } })
+  assert.deepEqual(changed.tasks.map((t) => t.id), ['t'])
+
+  // Undo: status, ticks and breadcrumb come back; a step added after completion stays.
+  const later = run(done, { type: 'addStep', args: { taskId: 't', id: 's2', text: 'Water ferns' } })
+  const undone = run(later, { type: 'reopenTask', args: { id: 't', restore: { status: 'doing', steps: { s1: false }, leftOff: 'halfway' } } })
+  const t = undone.tasks.find((x) => x.id === 't')
+  assert.equal(t.status, 'doing')
+  assert.equal(t.leftOff, 'halfway')
+  assert.deepEqual(t.steps.map((x) => [x.id, x.done]), [['s1', false], ['s2', false]])
 })

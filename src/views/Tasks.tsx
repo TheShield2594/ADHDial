@@ -61,6 +61,7 @@ export function Tasks() {
   }, [tasks, q, energy, minutes, project, today])
 
   const filtering = !!(q.trim() || energy || minutes != null || project)
+  const filterKey = filtering ? JSON.stringify([q.trim().toLowerCase(), energy, minutes, project]) : ''
   const count = groups.reduce((a, g) => a + (g.status === 'done' ? 0 : g.items.length), 0)
 
   return (
@@ -135,8 +136,8 @@ export function Tasks() {
       ) : (
         groups.map((g) =>
           g.items.length === 0 ? null : (
-            // Remount when filters change, so a search can open a folded group.
-            <details key={`${g.status}:${filtering}`} className="task-group" open={g.open || filtering}>
+            // Remount whenever the filters change, so new matches in a folded group are shown.
+            <details key={`${g.status}:${filterKey}`} className="task-group" open={g.open || filtering}>
               <summary>
                 <h2>{g.label}</h2>
                 <span className="count">{g.items.length}</span>

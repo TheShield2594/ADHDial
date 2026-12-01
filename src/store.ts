@@ -14,6 +14,7 @@ import {
   type Op,
   type Project,
   type Settings,
+  type Status,
   type Task,
 } from '../shared/model'
 import { uid } from './lib/util'
@@ -40,7 +41,8 @@ interface Actions {
   restoreProject: (project: Project, taskIds: string[]) => void
   /** Returns the id of the next copy when the task repeats */
   completeTask: (id: string) => string | null
-  reopenTask: (id: string) => void
+  /** `restore` (from Undo) puts back the status, step ticks and breadcrumb from before completion */
+  reopenTask: (id: string, restore?: { status?: Status; steps?: Record<string, boolean>; leftOff?: string }) => void
   toggleStep: (taskId: string, stepId: string) => void
   addStep: (taskId: string, text: string) => void
   removeStep: (taskId: string, stepId: string) => void
@@ -134,7 +136,7 @@ export const useStore = create<State>()(
           dispatch({ type: 'completeTask', args: { id, now: now(), today: today(), ...(nextId ? { nextId } : {}) } })
           return nextId
         },
-        reopenTask: (id) => dispatch({ type: 'reopenTask', args: { id } }),
+        reopenTask: (id, restore) => dispatch({ type: 'reopenTask', args: { id, ...(restore ? { restore } : {}) } }),
         toggleStep: (taskId, stepId) => dispatch({ type: 'toggleStep', args: { taskId, stepId } }),
         addStep: (taskId, text) => dispatch({ type: 'addStep', args: { taskId, id: uid(), text } }),
         removeStep: (taskId, stepId) => dispatch({ type: 'removeStep', args: { taskId, stepId } }),

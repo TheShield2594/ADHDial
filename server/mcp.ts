@@ -332,7 +332,8 @@ export function createMcpServer(store: DB, userId: string, hub: ComposioHub) {
       // Reopening a finished task clears its completion before the new status is applied.
       if (patch.status && t.status === 'done') ops.push({ type: 'reopenTask', args: { id: t.id } })
       if (Object.keys(patch).length) ops.push({ type: 'updateTask', args: { id: t.id, patch } })
-      if (wantDone) ops.push(complete(t))
+      // Complete with the rule this update sets, so a new repeat takes effect on this very completion.
+      if (wantDone) ops.push(complete({ ...t, ...patch, status: t.status }))
       const d = ops.length ? apply(...ops) : db.data
       return view(d.tasks.find((x) => x.id === t.id)!, d)
     }),

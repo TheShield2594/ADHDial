@@ -83,6 +83,8 @@ const MAX_BATCH = 200
 const MAX_BYTES = 2_000_000
 /** Shrinks while a rejected batch is being split up to find the op the server won't take. */
 let batchLimit = MAX_BATCH
+/** Reload the server's copy after a refused change, so what's on screen matches what was saved. */
+let pullAfter = false
 
 async function flush() {
   flushTimer = null
@@ -121,7 +123,7 @@ async function flush() {
         useStore.setState({ pending: useStore.getState().pending.slice(1) })
         batchLimit = MAX_BATCH
         if (useStore.getState().pending.length) schedule(50)
-        else void pull(true)
+        else pullAfter = true // once `flushing` is released below, or pull() would skip it
       }
     } else if (code !== 401) {
       // Unknown outcome (network): safe to resend, because "add" ops are idempotent on the server.
@@ -131,6 +133,10 @@ async function flush() {
   } finally {
     if (current(g)) setInFlight(0)
     flushing = false
+    if (pullAfter) {
+      pullAfter = false
+      if (current(g)) void pull(true)
+    }
   }
 }
 

@@ -28,10 +28,10 @@ export function completeTask(id: string, opts: { big?: boolean; patch?: Partial<
   const next = nextId ? s().tasks.find((t) => t.id === nextId) : undefined
   const when = next ? next.plannedFor ?? next.due : null
   const back = when && ({ Today: 'today', Tomorrow: 'tomorrow' }[prettyDay(when)] ?? `on ${prettyDay(when)}`)
-  toast(back ? `Done: “${short(before.title)}”. It’s back ${back}.` : `Done: “${short(before.title)}”`, () => {
-    if (nextId) s().deleteTask(nextId)
-    s().updateTask(id, { status: before.status, doneAt: before.doneAt, steps: before.steps, repeat: before.repeat, leftOff: before.leftOff })
-  })
+  // Reopening takes back the next copy only if it's untouched, and keeps any steps added since.
+  toast(back ? `Done: “${short(before.title)}”. It’s back ${back}.` : `Done: “${short(before.title)}”`, () =>
+    s().reopenTask(id, { status: before.status, steps: Object.fromEntries(before.steps.map((x) => [x.id, x.done])), leftOff: before.leftOff }),
+  )
 }
 
 export function deleteNote(id: string) {
@@ -56,7 +56,9 @@ export function taskToNote(id: string) {
   const noteId = s().addNote({ title: task.title, body: task.notes })
   s().deleteTask(id)
   toast(`Moved “${short(task.title)}” to Notes`, () => {
-    s().deleteNote(noteId)
+    // An edited note is kept, so undoing never throws away something written since.
+    const note = s().notes.find((n) => n.id === noteId)
+    if (note && note.title === task.title && note.body === task.notes) s().deleteNote(noteId)
     s().restoreTask(task)
   })
 }
