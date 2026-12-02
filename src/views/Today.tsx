@@ -189,9 +189,12 @@ function CheckInStrip({ today }: { today: string }) {
   const [open, setOpen] = useState(false)
   // Extras chosen before the first tap are kept until a battery level is picked.
   const [draftMood, setDraftMood] = useState<Mood>(3)
+  // The win field is controlled: while untouched it follows the saved value (another device may
+  // change it); once edited, the edit is kept until it's saved on blur or Enter.
   const [draftWin, setDraftWin] = useState('')
+  const [winTouched, setWinTouched] = useState(false)
   const mood = check?.mood ?? draftMood
-  const win = check ? check.intention : draftWin
+  const win = check && !winTouched ? check.intention : draftWin
   const save = (patch: Partial<{ energy: Energy; mood: Mood; intention: string }>) => {
     const energy = patch.energy ?? check?.energy
     if (!energy) return
@@ -250,11 +253,17 @@ function CheckInStrip({ today }: { today: string }) {
             <label htmlFor="intent">If today only had one win, it would be…</label>
             <input
               id="intent"
-              defaultValue={win}
-              key={check ? 'in' : 'draft'}
+              value={win}
               placeholder="optional"
-              onChange={(e) => !check && setDraftWin(e.target.value)}
-              onBlur={(e) => check && e.target.value.trim() !== check.intention && save({ intention: e.target.value })}
+              onChange={(e) => {
+                setDraftWin(e.target.value)
+                setWinTouched(true)
+              }}
+              onBlur={() => {
+                if (!check || !winTouched) return
+                if (draftWin.trim() !== check.intention) save({ intention: draftWin })
+                setWinTouched(false)
+              }}
               onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
             />
           </div>
@@ -375,7 +384,8 @@ export function Today() {
         <Clock />
       </header>
 
-      <CheckInStrip today={today} />
+      {/* keyed by day: drafts from yesterday never carry into today's check-in */}
+      <CheckInStrip key={today} today={today} />
 
       {cal.available && <NextEvent events={cal.events} />}
 

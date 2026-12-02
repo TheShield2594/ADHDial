@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Star } from 'lucide-react'
 import { useStore, type Task } from '../store'
 import { toast } from '../lib/toast'
@@ -5,6 +6,13 @@ import { dayKey } from '../lib/util'
 import { Dialog } from './Dialog'
 
 const short = (t: string) => (t.length > 40 ? `${t.slice(0, 38)}…` : t) || 'Untitled'
+
+/** Read at the moment of acting, not render: another tap, or another device, may have filled a slot. */
+function bigIsFull(exceptId?: string): boolean {
+  const { tasks, settings } = useStore.getState()
+  const today = dayKey()
+  return tasks.filter((t) => t.plannedFor === today && t.big && t.status !== 'done' && t.id !== exceptId).length >= settings.bigLimit
+}
 
 /** Today's Big 3, as the store sees them right now. */
 function useBigToday(): Task[] {
@@ -28,7 +36,9 @@ export function SwapBigDialog({ task, onClose }: { task: Task; onClose: () => vo
     onClose()
     toast(`“${short(task.title)}” is in your Big ${limit}`, () => {
       updateTask(task.id, { big: false })
-      planForToday(out.id, true)
+      // If the slot was filled again since the swap, say so rather than quietly not restoring it.
+      if (bigIsFull(out.id)) toast(`Couldn’t put “${short(out.title)}” back: your Big ${limit} is full again.`)
+      else planForToday(out.id, true)
     })
   }
   return (
@@ -57,6 +67,9 @@ export function SwapBigDialog({ task, onClose }: { task: Task; onClose: () => vo
 export function PromoteDialog({ tasks, onClose }: { tasks: Task[]; onClose: () => void }) {
   const limit = useStore((s) => s.settings.bigLimit)
   const planForToday = useStore((s) => s.planForToday)
+  // The last slot can fill while this is open (another device): then offer the swap instead.
+  const [swapFor, setSwapFor] = useState<Task | null>(null)
+  if (swapFor) return <SwapBigDialog task={swapFor} onClose={onClose} />
   return (
     <Dialog onClose={onClose} className="big-swap">
       <h2>What matters most today?</h2>
@@ -68,6 +81,7 @@ export function PromoteDialog({ tasks, onClose }: { tasks: Task[]; onClose: () =
             type="button"
             className="choice"
             onClick={() => {
+              if (bigIsFull(t.id)) return setSwapFor(t)
               planForToday(t.id, true)
               onClose()
             }}
