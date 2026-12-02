@@ -2172,6 +2172,12 @@ h1 .emoji {
     box-shadow: none;
   }
 }
+/* On a board the whole action pill floats over the card, so it waits for hover, star included */
+@media (hover: hover) {
+  .col-items .task-row:not(:hover):not(:focus-within) .task-actions:not(.always) {
+    opacity: 0;
+  }
+}
 .board-card {
   display: flex;
   flex-direction: column;

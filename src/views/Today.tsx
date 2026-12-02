@@ -502,7 +502,7 @@ export function Today() {
         </div>
 
         <aside className="today-side">
-          {big.length + rest.length > 0 && (
+          {(plannedMin > 0 || unestimated > 0) && (
             <DayDial today={today} now={now} plannedMin={plannedMin} untimed={unestimated} />
           )}
 

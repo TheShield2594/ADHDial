@@ -173,8 +173,16 @@ export function TaskRow({
           </button>
         </div>
       )}
-      {/* Portalled: a row can be mid-drag (transformed), which would trap a fixed-position modal */}
-      {swapping && createPortal(<SwapBigDialog task={task} onClose={() => setSwapping(false)} />, document.body)}
+      {/* Portalled: a row can be mid-drag (transformed), which would trap a fixed-position modal.
+          React still bubbles portal events through this row, so stop the pointer events here,
+          or a press on the dialog could start dragging the board card behind it. */}
+      {swapping &&
+        createPortal(
+          <div onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()}>
+            <SwapBigDialog task={task} onClose={() => setSwapping(false)} />
+          </div>,
+          document.body,
+        )}
       {done && (
         <span className="task-actions always">
           <Undo2 size={15} className="muted" aria-hidden="true" />
