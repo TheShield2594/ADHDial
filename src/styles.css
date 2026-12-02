@@ -141,6 +141,57 @@
   --logo-tile: #3d3a5c;
 }
 
+/* Moonstone — periwinkle-slate neutrals from frost (#f3f5f9) to dusk (#2b3350).
+   One hue family top to bottom keeps the page quiet; effort shifts a touch more violet
+   so it stays distinct from the slate accent. */
+:root[data-scheme='moonstone'] {
+  --bg: #e9edf5;
+  --surface: #f3f5f9;
+  --surface-2: #dde3ef;
+  --text: #2b3350;
+  --text-2: #424b69;
+  --muted: #59627f;
+  --line: #d3daea;
+  --line-strong: #b9c4db;
+  --accent: #6f7fa6;
+  --accent-strong: #56658c;
+  --accent-ink: #45527a;
+  --accent-soft: #dce2f0;
+  --on-accent: #f3f5f9;
+  --success-ink: #406b54;
+  --urgent-ink: #924a40;
+  --effort: #9a86bd;
+  --effort-soft: #e7e2f1;
+  --logo-arc: #b9cbe6;
+  --logo-dot: #f3f5f9;
+  --shadow: 0 1px 2px rgb(43 51 80 / 0.05), 0 4px 14px rgb(43 51 80 / 0.07);
+  --shadow-lg: 0 12px 44px rgb(43 51 80 / 0.18);
+}
+:root[data-scheme='moonstone'][data-theme='dark'] {
+  --bg: #1d2234;
+  --surface: #242a3f;
+  --surface-2: #2c334b;
+  --text: #dde3f0;
+  --text-2: #b8c1d8;
+  --muted: #9aa4c0;
+  --line: #313951;
+  --line-strong: #3f4863;
+  --accent: #a7b6d6;
+  --accent-strong: #56658c;
+  --accent-ink: #c2cce4;
+  --accent-soft: #2e3854;
+  --on-accent: #eef1f8;
+  --success-ink: #a6cfb3;
+  --urgent-ink: #e5a69c;
+  --effort: #b3a3d6;
+  --effort-soft: #302b45;
+  --logo-tile: #3a4566;
+  --logo-arc: #a7b6d6;
+  --logo-dot: #eef1f8;
+  --shadow: 0 1px 2px rgb(8 10 20 / 0.3), 0 4px 14px rgb(8 10 20 / 0.25);
+  --shadow-lg: 0 12px 44px rgb(8 10 20 / 0.5);
+}
+
 /* Calm mode: even softer — desaturate, lower contrast, no motion */
 :root[data-calm='true'] .main,
 :root[data-calm='true'] .sidebar,
@@ -155,6 +206,13 @@
 }
 :root[data-calm='true'][data-theme='dark'] {
   --text: #c9d1d7;
+}
+:root[data-calm='true'][data-scheme='moonstone'][data-theme='light'] {
+  --text: #3a4260;
+  --bg: #eceff5;
+}
+:root[data-calm='true'][data-scheme='moonstone'][data-theme='dark'] {
+  --text: #cbd2e3;
 }
 :root[data-calm='true'] *,
 :root[data-calm='true'] *::before,
@@ -222,6 +280,10 @@
   background: var(--sw);
 }
 /* Settings swatches preview each scheme, whatever scheme is on now (background, accent, done, text) */
+.swatches[data-swatch='moonstone'] i:nth-child(1) { --sw: #e9edf5; }
+.swatches[data-swatch='moonstone'] i:nth-child(2) { --sw: #6f7fa6; }
+.swatches[data-swatch='moonstone'] i:nth-child(3) { --sw: #6e9f82; }
+.swatches[data-swatch='moonstone'] i:nth-child(4) { --sw: #2b3350; }
 .swatches[data-swatch='ocean'] i:nth-child(1) { --sw: #f1f3f2; }
 .swatches[data-swatch='ocean'] i:nth-child(2) { --sw: #5b88b4; }
 .swatches[data-swatch='ocean'] i:nth-child(3) { --sw: #6e9f82; }
@@ -237,6 +299,15 @@
 
 * {
   box-sizing: border-box;
+}
+::selection {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+input,
+textarea,
+[contenteditable] {
+  caret-color: var(--accent);
 }
 html {
   -webkit-text-size-adjust: 100%;
@@ -732,7 +803,7 @@ kbd {
 .form-error {
   background: var(--urgent-soft);
   color: var(--text);
-  border-left: 3px solid var(--urgent);
+  border: 1px solid color-mix(in srgb, var(--urgent) 45%, var(--line));
   border-radius: var(--r-sm);
   padding: 0.6rem 0.8rem;
   font-size: 0.9rem;
@@ -1090,8 +1161,11 @@ kbd {
   align-items: center;
 }
 .task-row.is-big {
-  border-left: 4px solid var(--accent);
-  padding-left: calc(0.9rem - 3px);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 35%, var(--surface));
+}
+:root[data-theme='dark'] .task-row.is-big {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
 }
 .task-main {
   flex: 1;
@@ -1296,12 +1370,19 @@ kbd {
   border-radius: 50%;
   border: 2px solid transparent;
   background: var(--surface-2);
-  filter: grayscale(0.7);
   transition: all 0.15s var(--ease);
+}
+/* Only the emoji is muted, so the circle keeps the scheme's own tint */
+.moods button span {
+  filter: grayscale(0.7);
+  transition: filter 0.15s var(--ease);
+}
+.moods button.on span,
+.moods button:hover span {
+  filter: none;
 }
 .moods button.on,
 .moods button:hover {
-  filter: none;
   border-color: var(--accent);
   transform: scale(1.08);
 }

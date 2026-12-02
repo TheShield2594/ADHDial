@@ -11,6 +11,7 @@ import { RemindersSection } from './Reminders'
 
 // Each swatch shows another scheme, so its colours live in styles.css next to that scheme's tokens.
 const SCHEMES = [
+  { id: 'moonstone' as const, name: 'Moonstone', hint: 'Frosted periwinkle to dusk' },
   { id: 'ocean' as const, name: 'Ocean', hint: 'Soft blue, cool & calm' },
   { id: 'sand' as const, name: 'Sand', hint: 'Warm paper, slate blue' },
   { id: 'lavender' as const, name: 'Lavender', hint: 'Dusty violet, quiet' },

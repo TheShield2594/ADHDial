@@ -187,7 +187,7 @@ function CheckInCard() {
         <div className="moods" role="radiogroup" aria-label="Mood">
           {MOODS.map((m, i) => (
             <button key={m} role="radio" aria-checked={mood === i + 1} className={mood === i + 1 ? 'on' : ''} onClick={() => setMood(i + 1)}>
-              {m}
+              <span>{m}</span>
             </button>
           ))}
         </div>
