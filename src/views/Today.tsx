@@ -5,7 +5,9 @@ import { byOrder, isSnoozed, pickPool, reviewWeek, weekdayOf, weekOf } from '../
 import { go, useUI } from '../lib/nav'
 import { useFocus } from '../lib/focus'
 import { addDays, dayKey, fmtMinutes, greeting, pick, clockIn } from '../lib/util'
-import { ENERGY, EnergyPicker, Ring } from '../components/bits'
+import { EnergyPicker } from '../components/bits'
+import { DayDial } from '../components/DayDial'
+import { PromoteDialog } from '../components/BigThree'
 import { CarryPrompt, TaskRow } from '../components/TaskRow'
 import { ReorderList } from '../components/ReorderList'
 import { Timeline } from '../components/Timeline'
@@ -153,7 +155,14 @@ function CalendarCard({ events, now, stale }: { events: CalEvent[]; now: number;
   )
 }
 
-const MOODS = ['😣', '😕', '😐', '🙂', '😄'] as const
+const MOODS = [
+  { emoji: '😣', label: 'Rough' },
+  { emoji: '😕', label: 'Low' },
+  { emoji: '😐', label: 'Okay' },
+  { emoji: '🙂', label: 'Good' },
+  { emoji: '😄', label: 'Great' },
+] as const
+type Mood = 1 | 2 | 3 | 4 | 5
 
 function Clock() {
   const [now, setNow] = useState(new Date())
@@ -169,40 +178,89 @@ function Clock() {
   )
 }
 
-function CheckInCard() {
+/**
+ * The check-in is one tap, not a form: tapping a battery level checks you in, so Today opens on
+ * the work. Mood and "one win" are optional extras behind a toggle, and every part can be
+ * changed later in the day, because energy changes.
+ */
+function CheckInStrip({ today }: { today: string }) {
+  const check = useStore((s) => s.checkIns[today])
   const checkIn = useStore((s) => s.checkIn)
-  const [energy, setEnergy] = useState<Energy | null>(null)
-  const [mood, setMood] = useState<number | null>(null)
-  const [intention, setIntention] = useState('')
+  const [open, setOpen] = useState(false)
+  // Extras chosen before the first tap are kept until a battery level is picked.
+  const [draftMood, setDraftMood] = useState<Mood>(3)
+  const [draftWin, setDraftWin] = useState('')
+  const mood = check?.mood ?? draftMood
+  const win = check ? check.intention : draftWin
+  const save = (patch: Partial<{ energy: Energy; mood: Mood; intention: string }>) => {
+    const energy = patch.energy ?? check?.energy
+    if (!energy) return
+    checkIn({ energy, mood: patch.mood ?? mood, intention: (patch.intention ?? win).trim() })
+  }
+  const moodKeys = (ev: React.KeyboardEvent<HTMLDivElement>) => {
+    const d = ev.key === 'ArrowRight' || ev.key === 'ArrowDown' ? 1 : ev.key === 'ArrowLeft' || ev.key === 'ArrowUp' ? -1 : 0
+    if (!d) return
+    ev.preventDefault()
+    const next = (((mood - 1 + d + 5) % 5) + 1) as Mood
+    setMood(next)
+    ;(ev.currentTarget.querySelector(`[data-mood="${next}"]`) as HTMLElement | null)?.focus()
+  }
+  const setMood = (m: Mood) => (check ? save({ mood: m }) : setDraftMood(m))
+
   return (
-    <section className="card checkin" data-tour="checkin">
-      <h2>Quick check-in</h2>
-      <p className="muted">No right answers. This just helps ADHDial suggest the right kind of work.</p>
-      <div className="field">
-        <label>How’s your battery right now?</label>
-        <EnergyPicker value={energy} onChange={setEnergy} showHint />
+    <section className={`checkin-strip ${check ? 'is-in' : ''}`} data-tour="checkin" aria-label="Check-in">
+      <div className="checkin-row">
+        <span className="checkin-q">{check ? 'Battery' : 'How’s your battery?'}</span>
+        <EnergyPicker value={check?.energy ?? null} onChange={(e) => e && save({ energy: e })} />
+        <button type="button" className="btn btn-sm btn-ghost checkin-more-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {check ? <span aria-hidden="true">{MOODS[mood - 1].emoji}</span> : <Plus size={15} aria-hidden="true" />}
+          {open ? 'Done' : 'Mood & one win'}
+        </button>
       </div>
-      <div className="field">
-        <label>Mood</label>
-        <div className="moods" role="radiogroup" aria-label="Mood">
-          {MOODS.map((m, i) => (
-            <button key={m} role="radio" aria-checked={mood === i + 1} className={mood === i + 1 ? 'on' : ''} onClick={() => setMood(i + 1)}>
-              <span>{m}</span>
-            </button>
-          ))}
+      {!check && <p className="checkin-hint">One tap checks you in. It helps ADHDial suggest the right kind of work.</p>}
+      {check?.intention && !open && <p className="intention">🎯 {check.intention}</p>}
+      {open && (
+        <div className="checkin-more">
+          <div className="field">
+            <span id="mood-label">Mood</span>
+            <div className="moods" role="radiogroup" aria-labelledby="mood-label" onKeyDown={moodKeys}>
+              {MOODS.map((m, i) => {
+                const v = (i + 1) as Mood
+                return (
+                  <button
+                    key={m.label}
+                    type="button"
+                    role="radio"
+                    data-mood={v}
+                    aria-checked={mood === v}
+                    aria-label={m.label}
+                    title={m.label}
+                    tabIndex={mood === v ? 0 : -1}
+                    className={mood === v ? 'on' : ''}
+                    onClick={() => setMood(v)}
+                  >
+                    <span aria-hidden="true">{m.emoji}</span>
+                  </button>
+                )
+              })}
+              <span className="mood-word">{MOODS[mood - 1].label}</span>
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="intent">If today only had one win, it would be…</label>
+            <input
+              id="intent"
+              defaultValue={win}
+              key={check ? 'in' : 'draft'}
+              placeholder="optional"
+              onChange={(e) => !check && setDraftWin(e.target.value)}
+              onBlur={(e) => check && e.target.value.trim() !== check.intention && save({ intention: e.target.value })}
+              onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
+            />
+          </div>
+          {!check && <p className="checkin-hint">Pick a battery level above to save these.</p>}
         </div>
-      </div>
-      <div className="field">
-        <label htmlFor="intent">If today only had one win, it would be…</label>
-        <input id="intent" value={intention} onChange={(e) => setIntention(e.target.value)} placeholder="optional" />
-      </div>
-      <button
-        className="btn btn-primary"
-        disabled={!energy}
-        onClick={() => energy && checkIn({ energy, mood: (mood ?? 3) as 1 | 2 | 3 | 4 | 5, intention: intention.trim() })}
-      >
-        Dial in
-      </button>
+      )}
     </section>
   )
 }
@@ -268,6 +326,7 @@ export function Today() {
   const openTask = useUI((s) => s.openTask)
   const [title, setTitle] = useState('')
   const [picking, setPicking] = useState(false)
+  const [promoting, setPromoting] = useState(false)
   const [mode, setMode] = useLocal('adhdial-today-view', 'list')
   const cal = useCalendar(today)
   const weekIntention = useStore((s) => s.reviews?.[weekOf(today)])
@@ -293,7 +352,6 @@ export function Today() {
 
   const plannedMin = [...big, ...rest].reduce((a, t) => a + Math.max(0, (t.estimate ?? 0) - t.spent), 0)
   const unestimated = [...big, ...rest].filter((t) => t.estimate == null).length
-  const total = big.length + rest.length + doneToday.length
   const emptySlots = Math.max(0, settings.bigLimit - big.length)
 
   const submit = (e: React.FormEvent) => {
@@ -317,21 +375,7 @@ export function Today() {
         <Clock />
       </header>
 
-      {!check ? (
-        <CheckInCard />
-      ) : (
-        <div className="checked-in" data-tour="checkin">
-          <span className={`chip energy-${check.energy}`}>
-            {(() => {
-              const I = ENERGY[check.energy].Icon
-              return <I size={14} />
-            })()}{' '}
-            {ENERGY[check.energy].label} energy
-          </span>
-          <span className="chip">{MOODS[check.mood - 1]}</span>
-          {check.intention && <span className="intention">🎯 {check.intention}</span>}
-        </div>
-      )}
+      <CheckInStrip today={today} />
 
       {cal.available && <NextEvent events={cal.events} />}
 
@@ -388,11 +432,17 @@ export function Today() {
               <ReorderList tasks={big} label={`Big ${settings.bigLimit}`}>
                 {(t) => <TaskRow task={t} />}
               </ReorderList>
-              {Array.from({ length: emptySlots }).map((_, i) => (
-                <div key={i} className="slot">
-                  <span>Empty slot — tap ☆ on a task below to promote it.</span>
-                </div>
-              ))}
+              {Array.from({ length: emptySlots }).map((_, i) =>
+                rest.length > 0 ? (
+                  <button key={i} type="button" className="slot slot-btn" onClick={() => setPromoting(true)}>
+                    <Star size={16} aria-hidden="true" /> Choose one of today’s tasks for this slot
+                  </button>
+                ) : (
+                  <div key={i} className="slot">
+                    Empty slot. Add something below, then tap its ☆.
+                  </div>
+                ),
+              )}
             </div>
           </section>
 
@@ -415,9 +465,8 @@ export function Today() {
             {plannedMin > 0 && (
               <p className={`load ${plannedMin > 300 ? 'heavy' : ''}`}>
                 Planned: <b>{fmtMinutes(plannedMin)}</b>
-                {unestimated > 0 && <> + {unestimated} un-timed</>} → if you started now and never stopped, you’d finish around{' '}
-                <b>{clockIn(plannedMin)}</b>.
-                {plannedMin > 300 && ' That’s a lot for one day — consider moving something to tomorrow. Future-you will thank you.'}
+                {unestimated > 0 && <> + {unestimated} without a time</>} · done around <b>{clockIn(plannedMin)}</b> if you start now.
+                {plannedMin > 300 && ' That’s a lot for one day. Moving something to tomorrow is planning, not failing.'}
               </p>
             )}
           </section>
@@ -453,13 +502,9 @@ export function Today() {
         </div>
 
         <aside className="today-side">
-          <section className="card progress-card">
-            <Ring value={total ? doneToday.length / total : 0} size={84} stroke={9} />
-            <div>
-              <div className="big-num">{doneToday.length}</div>
-              <div className="muted">done today{total ? ` of ${total}` : ''}</div>
-            </div>
-          </section>
+          {big.length + rest.length > 0 && (
+            <DayDial today={today} now={now} plannedMin={plannedMin} untimed={unestimated} />
+          )}
 
           {cal.available && <CalendarCard events={cal.events} now={now} stale={cal.stale} />}
 
@@ -499,6 +544,7 @@ export function Today() {
         </aside>
       </div>
 
+      {promoting && <PromoteDialog tasks={rest} onClose={() => setPromoting(false)} />}
       {picking && <Picker today={today} energy={check?.energy ?? null} onClose={() => setPicking(false)} />}
     </div>
   )

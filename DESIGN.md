@@ -285,8 +285,16 @@ The core repeated unit.
 - **Brain dump capture button:** at the top of the sidebar, an accent-strong block with 14px corners and a ⌘K hint.
 - **Mobile:** a top bar of icon shortcuts and a bottom tab bar with a raised circular capture button in the centre.
 
+### Check-in strip
+A one-line strip above the work, never a form in front of it. "How's your battery?" sits beside three pill-shaped energy options, and tapping one checks you in. Mood (labelled emoji: Rough, Low, Okay, Good, Great) and "one win" are optional, behind a "Mood & one win" toggle, and every part stays editable all day. Before check-in it has an accent-tinted border and a faint accent-soft wash. Afterwards it is a plain surface.
+
+### Big 3 chooser
+Empty Big 3 slots are dashed buttons that open a short list of today's other tasks, one tap each. Starring a task when Big 3 is full opens a swap list (current Big 3 with filled amber stars) with Undo. It never refuses silently. List rows are at least 44px tall with 10px corners.
+
 ### The Focus Dial (signature)
 A circular SVG timer, min(340px, 80vw) square. The face is surface with a line stroke and line-strong ticks. A single wedge in accent (success during a break) shows the time left, and the time sits in the centre in Bricolage at 800 with tabular numerals and a muted caption. The logo repeats the same idea: an accent-strong tile with a soft ring, a lighter arc and a centre dot.
+
+**The day dial** on Today uses the same drawing at 200px. The whole face is the time left until the day ends (Settings → day ends at), with one tick per hour still to come, and the accent wedge is the planned work. If the plan is bigger than the day, the wedge fills in warn amber, and the note says "More than fits today. That's planning, not failing." It shows only once something is planned and never counts what's done, so it can't read as a score.
 
 ## Do's and Don'ts
 
@@ -297,6 +305,7 @@ A circular SVG timer, min(340px, 80vw) square. The face is surface with a line s
 - **Do** lift surfaces with the Rest shadow only, and keep overlays on the Overlay shadow.
 - **Do** show emphasis on a rounded box with a full tinted border or a soft tint.
 - **Do** use tabular numerals for clocks, timers and durations.
+- **Do** show time as a dial (a wedge against a face) rather than a progress score.
 - **Do** switch off all motion and confetti under Calm mode and `prefers-reduced-motion`.
 
 ### Don't:
@@ -307,3 +316,4 @@ A circular SVG timer, min(340px, 80vw) square. The face is surface with a line s
 - **Don't** hard-code hex values in components.
 - **Don't** put a bar down one side of a rounded card.
 - **Don't** use hard offset shadows or coloured glows.
+- **Don't** show "x of y done" counters; they read as falling short until late in the day.

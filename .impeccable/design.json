@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-02T04:07:07.094Z",
+  "generatedAt": "2026-12-02T04:30:13.133Z",
   "title": "Design System: ADHDial",
   "extensions": {
     "colorMeta": {
@@ -608,6 +608,7 @@
       "Do lift surfaces with the Rest shadow only, and keep overlays on the Overlay shadow.",
       "Do show emphasis on a rounded box with a full tinted border or a soft tint.",
       "Do use tabular numerals for clocks, timers and durations.",
+      "Do show time as a dial (a wedge against a face) rather than a progress score.",
       "Do switch off all motion and confetti under Calm mode and `prefers-reduced-motion`."
     ],
     "donts": [
@@ -617,7 +618,8 @@
       "Don't let a scheme change what a colour means. Schemes change neutrals and accent hue only.",
       "Don't hard-code hex values in components.",
       "Don't put a bar down one side of a rounded card.",
-      "Don't use hard offset shadows or coloured glows."
+      "Don't use hard offset shadows or coloured glows.",
+      "Don't show \"x of y done\" counters; they read as falling short until late in the day."
     ]
   }
 }

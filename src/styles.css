@@ -18,7 +18,7 @@
   --surface-2: #e7ebeb;
   --text: #2d3a45;
   --text-2: #465562;
-  --muted: #5d6a74;
+  --muted: #56636d;
   --line: #dbe1e3;
   --line-strong: #c4cdd2;
 
@@ -29,7 +29,7 @@
   --accent-soft: #dde8f1;
   --on-accent: #f6f8f9;
   --success: #6e9f82;
-  --success-ink: #4a7a5e;
+  --success-ink: #3e6c52;
   --success-soft: #dceae1;
   --warn: #c79e58;
   --warn-ink: #7a5a1e;
@@ -42,7 +42,7 @@
 
   --logo-tile: var(--accent-strong);
   --logo-arc: #b4d5be;
-  --logo-ring: rgb(255 255 255 / 0.18);
+  --logo-ring: rgb(243 245 249 / 0.18);
   --logo-dot: #f3f5f4;
   --shadow: 0 1px 2px rgb(45 58 69 / 0.04), 0 4px 14px rgb(45 58 69 / 0.06);
   --shadow-lg: 0 12px 44px rgb(45 58 69 / 0.16);
@@ -60,7 +60,7 @@
   --surface-2: #29323a;
   --text: #dbe2e7;
   --text-2: #b5c0c8;
-  --muted: #8f9ca6;
+  --muted: #97a4ae;
   --line: #2f3942;
   --line-strong: #3d4852;
 
@@ -109,7 +109,7 @@
   --surface-2: #302b25;
   --text: #e5ded2;
   --text-2: #c3baab;
-  --muted: #9a9182;
+  --muted: #a49b8c;
   --line: #36302a;
   --line-strong: #463f36;
   --accent: #8badc6;
@@ -377,6 +377,11 @@ select:focus {
 textarea {
   resize: vertical;
 }
+/* Placeholders are text too: the muted token keeps them at 4.5:1 in every scheme */
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
 input[type='checkbox'] {
   width: auto;
   accent-color: var(--success);
@@ -481,7 +486,7 @@ kbd {
   background: none;
   border: 0;
   padding: 0;
-  color: var(--accent);
+  color: var(--accent-ink);
   text-decoration: underline;
   text-underline-offset: 3px;
   text-align: left;
@@ -942,9 +947,8 @@ kbd {
 .capture-btn kbd {
   margin-left: auto;
   background: transparent;
-  border-color: rgb(255 255 255 / 0.25);
+  border-color: color-mix(in srgb, var(--on-accent) 35%, transparent);
   color: inherit;
-  opacity: 0.7;
 }
 .sidebar ul {
   list-style: none;
@@ -1219,19 +1223,24 @@ kbd {
 .task-actions {
   display: flex;
   gap: 0.1rem;
-  opacity: 0;
-  transition: opacity 0.15s;
   margin: -0.25rem -0.3rem -0.25rem 0;
 }
-.task-row:hover .task-actions,
-.task-row:focus-within .task-actions,
-.task-actions.always {
+/* Secondary actions wait for hover; the Big 3 star always shows, so "tap ☆" is never a riddle */
+.task-actions > .icon-btn:not(.star) {
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.task-row:hover .task-actions > .icon-btn,
+.task-row:focus-within .task-actions > .icon-btn {
   opacity: 1;
 }
 @media (hover: none) {
-  .task-actions {
+  .task-actions > .icon-btn:not(.star) {
     opacity: 1;
   }
+}
+.icon-btn.star:not(.starred) {
+  color: var(--muted);
 }
 .task-actions.always {
   align-self: center;
@@ -1356,8 +1365,128 @@ kbd {
   font-size: 0.9rem;
   text-align: center;
 }
-.checkin {
-  background: linear-gradient(135deg, var(--accent-soft), var(--surface) 60%);
+.slot-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  background: transparent;
+  border-color: var(--line-strong);
+  color: var(--text-2);
+  font-weight: 700;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+.slot-btn svg {
+  color: var(--accent);
+}
+.slot-btn:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 40%, transparent);
+}
+/* Big 3 chooser and swap: a short list of tasks, one tap each */
+.choice-list {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0.25rem 0 0.5rem;
+}
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.6rem 0.8rem;
+  text-align: left;
+  font-weight: 700;
+  background: var(--surface);
+  border: 1.5px solid var(--line);
+  border-radius: var(--r-sm);
+  transition: border-color 0.15s;
+}
+.choice:hover {
+  border-color: var(--accent);
+}
+.choice-star {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.choice:hover .choice-star,
+.choice-star.is-big {
+  color: var(--warn);
+}
+.choice-star.is-big {
+  fill: currentColor;
+}
+.choice > span:first-of-type {
+  flex: 1;
+}
+.choice-hint {
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+/* One-tap check-in: a strip above the work, never a gate in front of it */
+.checkin-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.75rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.checkin-strip:not(.is-in) {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 40%, var(--surface));
+}
+.checkin-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  flex-wrap: wrap;
+}
+.checkin-q {
+  font-weight: 700;
+}
+.checkin-row .seg {
+  flex: 0 1 auto;
+}
+.checkin-row .seg-btn {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 0.4rem 0.75rem;
+  border-radius: 999px;
+}
+.checkin-more-btn {
+  margin-left: auto;
+}
+.checkin-hint {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.checkin-strip .intention {
+  margin: 0;
+}
+.checkin-more {
+  display: grid;
+  gap: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+.checkin-more .field > span {
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+.moods {
+  align-items: center;
+}
+.mood-word {
+  margin-left: 0.4rem;
+  font-weight: 700;
+  color: var(--text-2);
 }
 .moods {
   display: flex;
@@ -1451,10 +1580,38 @@ kbd {
   text-decoration: none;
   font-weight: 700;
 }
-.progress-card {
-  flex-direction: row;
+/* The day as a dial: the face is the time left, the wedge is the planned work */
+.day-dial-card {
   align-items: center;
-  gap: 1.25rem;
+  text-align: center;
+}
+.day-dial-card h3 {
+  align-self: flex-start;
+}
+.day-dial {
+  position: relative;
+  width: 200px;
+  aspect-ratio: 1;
+}
+.day-dial svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.day-dial.over .dial-wedge {
+  fill: var(--warn);
+}
+.day-dial-time {
+  font-family: var(--display);
+  font-size: 1.7rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.day-dial-note {
+  font-size: 0.88rem;
+  color: var(--text-2);
+  max-width: 30ch;
 }
 .big-num {
   font-family: var(--display);
@@ -2133,7 +2290,7 @@ h1 .emoji {
 }
 .tag-static {
   font-size: 0.75rem;
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .note-page {
   max-width: 760px;
@@ -2199,7 +2356,7 @@ h1 .emoji {
   padding: 0 0.15rem;
   border-radius: 4px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 700;
 }
 .tag {
@@ -2477,7 +2634,7 @@ h1 .emoji {
     min-width: 56px;
   }
   .tabbar a.active {
-    color: var(--accent);
+    color: var(--accent-ink);
   }
   .tab-capture {
     width: 56px;

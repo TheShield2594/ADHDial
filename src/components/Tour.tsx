@@ -54,9 +54,9 @@ const STEPS: Step[] = [
     view: 'today',
     target: '[data-tour="checkin"]',
     area: 'today',
-    title: 'A 10-second check-in',
+    title: 'A one-tap check-in',
     body: 'Tell ADHDial how your battery is. On a low day it offers small, easy wins instead of the heavy stuff.',
-    how: 'Choose your energy, then press Dial in. Mood and intention are optional.',
+    how: 'Tap your battery level and you’re checked in. Mood and one win are optional, and you can change any of it later.',
   },
   {
     view: 'today',
