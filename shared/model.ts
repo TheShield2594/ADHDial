@@ -167,7 +167,7 @@ export const idleFocus: FocusTimer = { phase: 'idle', taskId: null, blockId: nul
 /** Focus blocks with gaps shorter than this between them (a quick break, a pause) count as one run. */
 export const RUN_GAP_MS = 10 * 60_000
 
-export type Scheme = 'ocean' | 'sand' | 'lavender'
+export type Scheme = 'moonstone' | 'ocean' | 'sand' | 'lavender'
 /** Which connected calendar gets time blocks. `auto`: Google when it's connected, else Outlook. */
 export type BlockCalendar = 'auto' | 'googlecalendar' | 'outlook'
 export const BLOCK_CALENDARS: BlockCalendar[] = ['auto', 'googlecalendar', 'outlook']
@@ -266,7 +266,7 @@ export const projectColor = (c: string) => LEGACY_COLORS[c.toUpperCase()] ?? c
 
 export const defaultSettings: Settings = {
   theme: 'auto',
-  scheme: 'ocean',
+  scheme: 'moonstone',
   calm: false,
   focusMinutes: 20,
   breakMinutes: 5,

@@ -72,7 +72,7 @@ const note = z.object({ ...noteFields, id, createdAt: time, updatedAt: time })
 const settingsPatch = z
   .object({
     theme: z.enum(['auto', 'light', 'dark']),
-    scheme: z.enum(['ocean', 'sand', 'lavender']),
+    scheme: z.enum(['moonstone', 'ocean', 'sand', 'lavender']),
     calm: z.boolean(),
     focusMinutes: z.number().finite().min(1).max(600),
     breakMinutes: z.number().finite().min(1).max(600),

@@ -14,7 +14,7 @@ ADHDial is a task, project and notes app for an adult with ADHD. Every change sh
   - `--effort` (lavender): high-energy / demanding work
 - **Project colours** come from a fixed set of 6 muted hues (`PALETTE` in `shared/model.ts`). Don't add more.
 - **Never hard-code hex values in components.** Use the tokens, so every scheme and dark mode works.
-- **Schemes** (`ocean`, `sand`, `lavender`) × light/dark change the mood (neutrals and accent hue), never the meanings. A new scheme must define every token in both light and dark, and pass the contrast check.
+- **Schemes** (`moonstone` (default), `ocean`, `sand`, `lavender`) × light/dark change the mood (neutrals and accent hue), never the meanings. A new scheme must define every token in both light and dark, and pass the contrast check.
 - **Calm mode** desaturates further and removes all motion. Always respect `prefers-reduced-motion`.
 
 ## Product rules

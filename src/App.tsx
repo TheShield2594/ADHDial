@@ -83,7 +83,7 @@ function useTheme() {
       const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches)
       root.dataset.theme = dark ? 'dark' : 'light'
       root.dataset.calm = calm ? 'true' : 'false'
-      root.dataset.scheme = scheme ?? 'ocean'
+      root.dataset.scheme = scheme ?? 'moonstone'
       // The browser bar matches the page; the tokens are the only source of colour.
       const bg = getComputedStyle(root).getPropertyValue('--bg').trim()
       if (bg) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg)

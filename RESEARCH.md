@@ -29,11 +29,11 @@ That idea shapes everything in the app.
 
 | Principle | What ADHDial does |
 |---|---|
-| Cool, desaturated tones (soft blue, sage green, muted neutrals) reduce visual arousal and support sustained focus, while keeping enough contrast that the screen doesn't feel sterile and disengaging. | The default **Ocean** scheme is soft blue and sage on muted grey-green neutrals. **Sand** uses warm paper with slate blue, and **Lavender** uses dusty violet. |
+| Cool, desaturated tones (soft blue, sage green, muted neutrals) reduce visual arousal and support sustained focus, while keeping enough contrast that the screen doesn't feel sterile and disengaging. | The default **Moonstone** scheme runs one periwinkle-slate family from frosted blue-white to deep dusk, so neutrals and accent never compete. **Ocean** is soft blue and sage on muted grey-green neutrals, **Sand** uses warm paper with slate blue, and **Lavender** uses dusty violet. |
 | Avoid harsh combinations: no stark black-on-white and no saturated brights. | No pure black or white anywhere. Body text is about 10–13:1 contrast, comfortably readable but well short of black-on-white's 21:1. All text still passes WCAG AA (4.5:1). |
 | Colour-coding reduces prioritisation effort by playing to the ADHD brain's sensitivity to novelty, as long as the palette is limited to 3–6 colours. | Five meaning colours, used the same way everywhere: **blue** for focus and actions, **green** for done and low energy, **amber** for heads-up, "soon" and medium energy, **red** for due today or past due, and **lavender** for high-effort work. Project colours come from six muted hues. Settings includes a "What the colours mean" key. |
 | Red can help with detail-oriented work but may increase impulsivity as a dominant colour. Blue promotes calm and creativity. | Red appears only as small "Due today" or "Was due" markers and error messages, never as a background. The focus timer, Big 3 marker and primary buttons are blue. |
-| Dark mode and customisable schemes reduce glare and eye strain for people with visual sensitivity. | Light, dark or match-device, × 3 schemes. Dark mode uses deep blue-slate rather than black, with softened text and deeper buttons to cut glare. **Calm mode** desaturates further and removes all motion and confetti. |
+| Dark mode and customisable schemes reduce glare and eye strain for people with visual sensitivity. | Light, dark or match-device, × 4 schemes. Dark mode uses deep blue-slate rather than black, with softened text and deeper buttons to cut glare. **Calm mode** desaturates further and removes all motion and confetti. |
 
 ## Workplace notes
 

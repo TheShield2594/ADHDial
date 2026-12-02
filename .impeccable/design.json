@@ -1,0 +1,625 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T04:30:13.133Z",
+  "title": "Design System: ADHDial",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Moonstone Slate",
+        "canonical": "oklch(59.9% 0.063 267)",
+        "tonalRamp": [
+          "#2b3350",
+          "#3a4566",
+          "#56658c",
+          "#6f7fa6",
+          "#a7b6d6",
+          "#c2cce4",
+          "#d8dff0",
+          "#f3f5f9"
+        ]
+      },
+      "accent-strong": {
+        "role": "primary",
+        "displayName": "Deep Moonstone",
+        "canonical": "oklch(51.0% 0.065 267)",
+        "tonalRamp": [
+          "#080b12",
+          "#1e2535",
+          "#36415d",
+          "#516087",
+          "#7181aa",
+          "#97a5c5",
+          "#c0c9de",
+          "#eaeefa"
+        ]
+      },
+      "accent-ink": {
+        "role": "primary",
+        "displayName": "Moonstone Ink",
+        "canonical": "oklch(44.5% 0.068 269)",
+        "tonalRamp": [
+          "#080b12",
+          "#1f2435",
+          "#37415e",
+          "#525f88",
+          "#7281ac",
+          "#98a4c7",
+          "#c0c9df",
+          "#eaeefa"
+        ]
+      },
+      "accent-soft": {
+        "role": "primary",
+        "displayName": "Moonstone Mist",
+        "canonical": "oklch(91.2% 0.020 267)",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#23252a",
+          "#3e424b",
+          "#5c616d",
+          "#7d828f",
+          "#a1a5af",
+          "#c6c9d0",
+          "#edeef2"
+        ]
+      },
+      "on-accent": {
+        "role": "neutral",
+        "displayName": "Frost (on accent)",
+        "canonical": "oklch(97.0% 0.006 264)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242526",
+          "#414244",
+          "#5f6165",
+          "#808286",
+          "#a4a5a8",
+          "#c8c9cb",
+          "#eeeeef"
+        ]
+      },
+      "success": {
+        "role": "secondary",
+        "displayName": "Sage",
+        "canonical": "oklch(65.9% 0.068 157)",
+        "tonalRamp": [
+          "#060d08",
+          "#172a1f",
+          "#284b37",
+          "#3d6d52",
+          "#5f8f73",
+          "#8ab099",
+          "#b8d0c1",
+          "#e6f2ea"
+        ]
+      },
+      "success-ink": {
+        "role": "secondary",
+        "displayName": "Sage Ink",
+        "canonical": "oklch(48.9% 0.061 159)",
+        "tonalRamp": [
+          "#060d09",
+          "#182a20",
+          "#2b4a39",
+          "#416c55",
+          "#628e76",
+          "#8caf9b",
+          "#bacfc2",
+          "#e6f2eb"
+        ]
+      },
+      "success-soft": {
+        "role": "secondary",
+        "displayName": "Sage Mist",
+        "canonical": "oklch(92.4% 0.019 157)",
+        "tonalRamp": [
+          "#0a0c0a",
+          "#212623",
+          "#3c443f",
+          "#59655d",
+          "#79867e",
+          "#9ea8a1",
+          "#c4cbc7",
+          "#ecefed"
+        ]
+      },
+      "warn": {
+        "role": "secondary",
+        "displayName": "Muted Amber",
+        "canonical": "oklch(72.2% 0.101 79)",
+        "tonalRamp": [
+          "#110a02",
+          "#322205",
+          "#583c01",
+          "#7f5904",
+          "#a27b33",
+          "#bfa06c",
+          "#dac6a6",
+          "#f8eddc"
+        ]
+      },
+      "warn-ink": {
+        "role": "secondary",
+        "displayName": "Amber Ink",
+        "canonical": "oklch(48.9% 0.086 79)",
+        "tonalRamp": [
+          "#100a03",
+          "#30230b",
+          "#553d12",
+          "#7b5b1f",
+          "#9e7c43",
+          "#bba175",
+          "#d8c7ab",
+          "#f6eddf"
+        ]
+      },
+      "warn-soft": {
+        "role": "secondary",
+        "displayName": "Amber Mist",
+        "canonical": "oklch(93.6% 0.026 84)",
+        "tonalRamp": [
+          "#0c0b08",
+          "#28251e",
+          "#474136",
+          "#686051",
+          "#8a8171",
+          "#aba497",
+          "#cdc9c0",
+          "#f0eeea"
+        ]
+      },
+      "urgent": {
+        "role": "tertiary",
+        "displayName": "Clay",
+        "canonical": "oklch(63.7% 0.097 29)",
+        "tonalRamp": [
+          "#140706",
+          "#391c17",
+          "#64312a",
+          "#904a3f",
+          "#b56b5f",
+          "#d09489",
+          "#e6beb7",
+          "#ffe9e5"
+        ]
+      },
+      "urgent-ink": {
+        "role": "tertiary",
+        "displayName": "Clay Ink",
+        "canonical": "oklch(49.6% 0.099 29)",
+        "tonalRamp": [
+          "#140706",
+          "#391b17",
+          "#653129",
+          "#91493f",
+          "#b66a5f",
+          "#d19389",
+          "#e7beb7",
+          "#ffe9e5"
+        ]
+      },
+      "urgent-soft": {
+        "role": "tertiary",
+        "displayName": "Clay Mist",
+        "canonical": "oklch(92.1% 0.022 31)",
+        "tonalRamp": [
+          "#0d0a0a",
+          "#2a2322",
+          "#4b3f3c",
+          "#6d5d5a",
+          "#8f7e7a",
+          "#afa19f",
+          "#d0c7c5",
+          "#f2edec"
+        ]
+      },
+      "effort": {
+        "role": "tertiary",
+        "displayName": "Dusk Lavender",
+        "canonical": "oklch(65.8% 0.083 300)",
+        "tonalRamp": [
+          "#0d0913",
+          "#282036",
+          "#483a5f",
+          "#695689",
+          "#8b77ad",
+          "#ab9cc8",
+          "#cdc4e0",
+          "#f0ecfb"
+        ]
+      },
+      "effort-soft": {
+        "role": "tertiary",
+        "displayName": "Lavender Mist",
+        "canonical": "oklch(92.1% 0.021 301)",
+        "tonalRamp": [
+          "#0b0b0d",
+          "#262429",
+          "#434049",
+          "#635f6b",
+          "#84808d",
+          "#a6a3ae",
+          "#cac8cf",
+          "#efeef1"
+        ]
+      },
+      "bg": {
+        "role": "neutral",
+        "displayName": "Moonstone Haze",
+        "canonical": "oklch(94.5% 0.012 264)",
+        "tonalRamp": [
+          "#0a0b0c",
+          "#242528",
+          "#404247",
+          "#5e6168",
+          "#7f828a",
+          "#a2a5ab",
+          "#c7c9cd",
+          "#edeef0"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Frost",
+        "canonical": "oklch(97.0% 0.006 264)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242526",
+          "#414244",
+          "#5f6165",
+          "#808286",
+          "#a4a5a8",
+          "#c8c9cb",
+          "#eeeeef"
+        ]
+      },
+      "surface-2": {
+        "role": "neutral",
+        "displayName": "Periwinkle Wash",
+        "canonical": "oklch(91.5% 0.018 264)",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#232529",
+          "#3e4249",
+          "#5c616c",
+          "#7d828d",
+          "#a1a5ae",
+          "#c6c9cf",
+          "#edeef1"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "oklch(88.8% 0.023 266)",
+        "tonalRamp": [
+          "#0a0b0e",
+          "#23252b",
+          "#3e424c",
+          "#5b616f",
+          "#7c8291",
+          "#a0a5b1",
+          "#c6c9d1",
+          "#edeef2"
+        ]
+      },
+      "line-strong": {
+        "role": "neutral",
+        "displayName": "Firm Hairline",
+        "canonical": "oklch(81.9% 0.035 265)",
+        "tonalRamp": [
+          "#090b0f",
+          "#21252d",
+          "#3b4251",
+          "#586175",
+          "#788298",
+          "#9da5b6",
+          "#c4c9d4",
+          "#eceef4"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Dusk Ink",
+        "canonical": "oklch(32.8% 0.053 271)",
+        "tonalRamp": [
+          "#090b11",
+          "#202432",
+          "#3a4158",
+          "#566080",
+          "#7781a3",
+          "#9ca4bf",
+          "#c3c9da",
+          "#ebeef8"
+        ]
+      },
+      "text-2": {
+        "role": "neutral",
+        "displayName": "Slate Ink",
+        "canonical": "oklch(41.8% 0.052 271)",
+        "tonalRamp": [
+          "#090b11",
+          "#202431",
+          "#3a4158",
+          "#56607f",
+          "#7781a2",
+          "#9ca4bf",
+          "#c3c9da",
+          "#ebeef7"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Pewter",
+        "canonical": "oklch(50.0% 0.048 271)",
+        "tonalRamp": [
+          "#090b10",
+          "#212531",
+          "#3b4156",
+          "#57607d",
+          "#7881a0",
+          "#9ca4bd",
+          "#c3c9d9",
+          "#ebeef7"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Page titles and the large clock."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section heads."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Card titles, empty-state headings."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "All reading text; task titles at weight 700."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Form field labels."
+      },
+      "overline": {
+        "displayName": "Overline",
+        "purpose": "Contextual greeting above a page title; the only uppercase text."
+      },
+      "chip": {
+        "displayName": "Chip",
+        "purpose": "Metadata chips."
+      }
+    },
+    "shadows": [
+      {
+        "name": "rest",
+        "value": "0 1px 2px rgb(43 51 80 / 0.05), 0 4px 14px rgb(43 51 80 / 0.07)",
+        "purpose": "Cards, active nav item, task-row hover (Moonstone light; token --shadow)."
+      },
+      {
+        "name": "overlay",
+        "value": "0 12px 44px rgb(43 51 80 / 0.18)",
+        "purpose": "Modals, drawers, palette, toasts (token --shadow-lg)."
+      },
+      {
+        "name": "rest-dark",
+        "value": "0 1px 2px rgb(8 10 20 / 0.3), 0 4px 14px rgb(8 10 20 / 0.25)",
+        "purpose": "Rest shadow in Moonstone dark."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(0.2, 0.8, 0.2, 1)",
+        "purpose": "Default easing (token --ease) for presses, page fade-in, task-row lift."
+      },
+      {
+        "name": "press",
+        "value": "transform 0.12s; scale(0.97)",
+        "purpose": "Button press."
+      },
+      {
+        "name": "state",
+        "value": "0.15s",
+        "purpose": "Border, background and shadow state changes."
+      },
+      {
+        "name": "page-in",
+        "value": "fade-in 0.25s, translateY(4px) to 0",
+        "purpose": "Main column on view change."
+      },
+      {
+        "name": "off",
+        "value": "animation/transition: none",
+        "purpose": "Calm mode and prefers-reduced-motion remove all motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "phone-small",
+        "value": "380px"
+      },
+      {
+        "name": "mobile",
+        "value": "780px"
+      },
+      {
+        "name": "tablet",
+        "value": "1024px"
+      },
+      {
+        "name": "desktop",
+        "value": "1025px"
+      }
+    ],
+    "schemes": {
+      "default": "moonstone",
+      "available": [
+        "moonstone",
+        "ocean",
+        "sand",
+        "lavender"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "auto"
+      ],
+      "note": "Frontmatter values are Moonstone light. Schemes change neutrals and accent hue, never meanings. Source: src/styles.css."
+    }
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Filled pill for the one main action on a surface.",
+      "html": "<button class=\"ds-btn ds-btn-primary\">Dial in</button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;gap:.45rem;padding:.6rem 1rem;border-radius:999px;border:1.5px solid var(--line-strong);background:var(--surface);color:var(--text);font:700 1rem/1.5 var(--font);cursor:pointer;transition:transform .12s var(--ease),background .15s,border-color .15s}.ds-btn:hover{border-color:var(--text-2)}.ds-btn:active{transform:scale(.97)}.ds-btn:focus-visible{outline:2.5px solid var(--accent);outline-offset:2px}.ds-btn-primary{background:var(--accent-strong);border-color:var(--accent-strong);color:var(--on-accent)}.ds-btn-primary:hover{filter:brightness(.92);border-color:var(--accent-strong)}"
+    },
+    {
+      "name": "Default Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Outlined pill for secondary actions.",
+      "html": "<button class=\"ds-btn-d\">Pick for me</button>",
+      "css": ".ds-btn-d{display:inline-flex;align-items:center;padding:.6rem 1rem;border-radius:999px;border:1.5px solid var(--line-strong);background:var(--surface);color:var(--text);font:700 1rem/1.5 var(--font);cursor:pointer;transition:transform .12s var(--ease),border-color .15s}.ds-btn-d:hover{border-color:var(--text-2)}.ds-btn-d:active{transform:scale(.97)}.ds-btn-d:focus-visible{outline:2.5px solid var(--accent);outline-offset:2px}"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Quiet action that only shows a fill on hover.",
+      "html": "<button class=\"ds-btn-ghost\">Let it go</button>",
+      "css": ".ds-btn-ghost{padding:.6rem 1rem;border-radius:999px;border:1.5px solid transparent;background:transparent;color:var(--text);font:700 1rem/1.5 var(--font);cursor:pointer;transition:background .15s}.ds-btn-ghost:hover{background:var(--surface-2)}.ds-btn-ghost:focus-visible{outline:2.5px solid var(--accent);outline-offset:2px}"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Full-width field with a hairline border that turns accent on focus.",
+      "html": "<label class=\"ds-field\"><span>What should we call you?</span><input class=\"ds-input\" placeholder=\"Your name\"></label>",
+      "css": ".ds-field{display:flex;flex-direction:column;gap:.4rem;font:700 .9rem/1.4 var(--font);color:var(--text)}.ds-input{width:100%;background:var(--surface);border:1.5px solid var(--line);border-radius:10px;padding:.65rem .8rem;font:400 1rem/1.5 var(--font);color:var(--text);outline:none;caret-color:var(--accent);transition:border-color .15s}.ds-input::placeholder{color:var(--muted)}.ds-input:focus{border-color:var(--accent)}"
+    },
+    {
+      "name": "Chips",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Metadata pills: project dot, energy and due meaning variants.",
+      "html": "<span class=\"ds-chip\"><i class=\"ds-dot\"></i>Work</span> <span class=\"ds-chip ds-low\">Low</span> <span class=\"ds-chip ds-high\">High</span> <span class=\"ds-chip ds-due\">Due today</span>",
+      "css": ".ds-chip{display:inline-flex;align-items:center;gap:.3rem;font:400 .78rem/1.5 var(--font);padding:.12rem .55rem;border-radius:999px;background:var(--surface-2);color:var(--text-2)}.ds-dot{width:7px;height:7px;border-radius:50%;background:#5B88B4}.ds-low{background:var(--success-soft)}.ds-high{background:var(--effort-soft)}.ds-due{background:var(--urgent-soft);color:var(--urgent-ink);font-weight:700}"
+    },
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Soft, barely lifted container.",
+      "html": "<div class=\"ds-card\"><h3>Quick check-in</h3><p>No right answers.</p></div>",
+      "css": ".ds-card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:1.25rem;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:.75rem;color:var(--text);font:400 1rem/1.5 var(--font)}.ds-card h3{margin:0;font:700 1.05rem/1.15 var(--display);letter-spacing:-.02em}.ds-card p{margin:0;color:var(--text-2)}"
+    },
+    {
+      "name": "Task Row",
+      "kind": "custom",
+      "refersTo": "task-row",
+      "description": "The core repeated unit; Big 3 variant uses a full tinted border.",
+      "html": "<div class=\"ds-task\"><span class=\"ds-check\"></span><div><b>Reply to landlord</b><div><span class=\"ds-chip-s\">15m</span></div></div></div><div class=\"ds-task ds-big\"><span class=\"ds-check\"></span><div><b>Draft report outline</b></div></div>",
+      "css": ".ds-task{display:flex;gap:.8rem;align-items:flex-start;padding:.8rem .9rem;margin-bottom:.4rem;background:var(--surface);border:1px solid var(--line);border-radius:14px;color:var(--text);font:400 1rem/1.5 var(--font);transition:border-color .15s,box-shadow .15s}.ds-task:hover{border-color:var(--line-strong);box-shadow:var(--shadow)}.ds-big{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:color-mix(in srgb,var(--accent-soft) 35%,var(--surface))}.ds-check{width:22px;height:22px;border-radius:50%;border:2px solid var(--line-strong);flex-shrink:0;margin-top:2px}.ds-chip-s{font-size:.78rem;padding:.12rem .55rem;border-radius:999px;background:var(--surface-2);color:var(--text-2)}"
+    },
+    {
+      "name": "Sidebar Navigation",
+      "kind": "nav",
+      "refersTo": "nav-item-active",
+      "description": "Capture button, then nav items; the active one lifts onto surface.",
+      "html": "<nav class=\"ds-nav\"><button class=\"ds-capture\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M13 2 3 14h9l-1 8 10-12h-9l1-8z\"/></svg>Brain dump<kbd>⌘K</kbd></button><a class=\"ds-nav-a on\" href=\"#\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><circle cx=\"12\" cy=\"12\" r=\"4\"/></svg>Today</a><a class=\"ds-nav-a\" href=\"#\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/></svg>Focus</a></nav>",
+      "css": ".ds-nav{display:grid;gap:2px;width:220px;padding:.9rem;background:var(--bg);font:700 1rem/1.5 var(--font)}.ds-capture{display:flex;align-items:center;gap:.6rem;padding:.7rem .9rem;margin-bottom:.5rem;border:0;border-radius:14px;background:var(--accent-strong);color:var(--on-accent);font:inherit;cursor:pointer}.ds-capture:hover{filter:brightness(.92)}.ds-capture kbd{margin-left:auto;font:.72rem ui-monospace,monospace;border:1px solid rgb(255 255 255 / .25);border-radius:6px;padding:.05rem .35rem;opacity:.7}.ds-nav-a{display:flex;align-items:center;gap:.75rem;padding:.6rem .8rem;border-radius:10px;color:var(--text-2);text-decoration:none;transition:background .12s}.ds-nav-a:hover{background:var(--surface-2)}.ds-nav-a.on{background:var(--surface);color:var(--text);box-shadow:var(--shadow)}.ds-nav-a.on svg{color:var(--accent)}.ds-nav-a:focus-visible{outline:2.5px solid var(--accent);outline-offset:2px}"
+    },
+    {
+      "name": "Focus Dial",
+      "kind": "custom",
+      "refersTo": "",
+      "description": "Signature timer: one accent wedge is the time left.",
+      "html": "<div class=\"ds-dial\"><svg viewBox=\"0 0 100 100\"><circle cx=\"50\" cy=\"50\" r=\"46\" class=\"ds-face\"/><path d=\"M50 50 L50 4 A46 46 0 1 1 10.2 73 Z\" class=\"ds-wedge\"/><circle cx=\"50\" cy=\"50\" r=\"30\" class=\"ds-hub\"/></svg><div class=\"ds-dial-c\"><b>17:42</b><small>left in this block</small></div></div>",
+      "css": ".ds-dial{position:relative;width:220px;aspect-ratio:1}.ds-dial svg{width:100%;height:100%;display:block}.ds-face{fill:var(--surface);stroke:var(--line);stroke-width:1}.ds-wedge{fill:var(--accent)}.ds-hub{fill:var(--surface)}.ds-dial-c{position:absolute;inset:0;display:grid;place-content:center;text-align:center}.ds-dial-c b{font:800 2rem/1 var(--display);font-variant-numeric:tabular-nums;color:var(--text)}.ds-dial-c small{font:.75rem var(--font);color:var(--muted);margin-top:.25rem}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Dial",
+    "overview": "ADHDial should feel like a calm instrument. It gives one clear reading at a time and nothing on the screen competes for attention. The dial in the logo and the Focus timer is the whole idea in one shape: time made visible, a single wedge of colour that *is* the time left. Every screen should feel the same way. It answers \"what now?\", shows the next thing, and keeps everything else quiet.\n\nDensity is moderate and forgiving. There are big hit targets, soft pill buttons, generous radii, and surfaces that float just above the page on diffuse shadows. Colour is rationed: neutrals carry the page and the five meaning colours appear only where they mean something. Motion is short and soft, and turns off completely under Calm mode or `prefers-reduced-motion`.\n\nThe look is set by tokens, not by components. Every colour is a CSS custom property in `src/styles.css`, and four schemes (Moonstone by default, then Ocean, Sand and Lavender) × light/dark change the mood without changing what any colour means. The values in the frontmatter are **Moonstone light**, the default.",
+    "keyCharacteristics": [
+      "Cool, desaturated neutrals; no pure black (#000) or pure white (#fff) anywhere.",
+      "Five colour meanings, the same in every scheme and theme.",
+      "Body text around 10–13:1 contrast; muted text never below 4.5:1.",
+      "Rounded and reassuring: pill buttons, 10–14px card and field radii.",
+      "Soft, barely lifted surfaces on diffuse shadows.",
+      "Atkinson Hyperlegible for reading, Bricolage Grotesque for headings.",
+      "No motion under Calm mode or reduced motion."
+    ],
+    "rules": [
+      {
+        "name": "The Five Meanings Rule",
+        "body": "Accent, success, warn, urgent and effort are the only meaning colours, and each means one thing everywhere. A colour that is just decoration doesn't belong.",
+        "section": "colors"
+      },
+      {
+        "name": "The Clay Whisper Rule",
+        "body": "Urgent appears only as small markers (\"Due today\", \"Was due\") and error text. It is never a background wash or a dominant colour, because red can raise impulsivity.",
+        "section": "colors"
+      },
+      {
+        "name": "The Token-Only Rule",
+        "body": "Components never hard-code hex values. Every colour comes from a token, so every scheme, dark mode and Calm mode works unchanged. The only literal hexes live in `src/styles.css` (scheme definitions and Settings swatches) and in `PALETTE`.",
+        "section": "colors"
+      },
+      {
+        "name": "The No-Glare Rule",
+        "body": "No #000 and no #fff. Body text sits at 10–13:1, never 21:1.",
+        "section": "colors"
+      },
+      {
+        "name": "The Hyperlegible Rule",
+        "body": "Anything a person reads to decide or act is set in Atkinson Hyperlegible. Bricolage is for headings and large numbers only.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Time Rule",
+        "body": "Clocks, timers and durations use tabular numerals so the digits don't jitter as time passes.",
+        "section": "typography"
+      },
+      {
+        "name": "The Whisper Lift Rule",
+        "body": "Shadows have an offset and a wide, soft blur, and they're tinted with the scheme's ink. There are no hard offset shadows and no coloured glows.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Full-Border Rule",
+        "body": "Emphasis on a rounded box is a full tinted border or a soft tint, never a bar down one side. Big 3 rows, for example, use an accent-tinted border and a faint accent wash.",
+        "section": "shapes"
+      }
+    ],
+    "dos": [
+      "Do take every colour from a token (`var(--accent)`, `var(--surface)`…) so all four schemes, both themes and Calm mode work.",
+      "Do keep body text around 10–13:1 and muted text at 4.5:1 or above. A new scheme defines every token in light and dark and passes that check.",
+      "Do use pill buttons (999px) and 10–14px radii for fields and cards.",
+      "Do lift surfaces with the Rest shadow only, and keep overlays on the Overlay shadow.",
+      "Do show emphasis on a rounded box with a full tinted border or a soft tint.",
+      "Do use tabular numerals for clocks, timers and durations.",
+      "Do show time as a dial (a wedge against a face) rather than a progress score.",
+      "Do switch off all motion and confetti under Calm mode and `prefers-reduced-motion`."
+    ],
+    "donts": [
+      "Don't use #000, #fff or saturated brights.",
+      "Don't add a sixth meaning colour or a seventh project hue.",
+      "Don't wash a background in urgent clay or use it for anything but due/urgent and errors.",
+      "Don't let a scheme change what a colour means. Schemes change neutrals and accent hue only.",
+      "Don't hard-code hex values in components.",
+      "Don't put a bar down one side of a rounded card.",
+      "Don't use hard offset shadows or coloured glows.",
+      "Don't show \"x of y done\" counters; they read as falling short until late in the day."
+    ]
+  }
+}

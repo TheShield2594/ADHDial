@@ -6,8 +6,10 @@ export default defineConfig({
   server: {
     // `npm run dev:server` in another terminal → the app talks to the real server
     proxy: {
-      '/api': `http://127.0.0.1:${process.env.PORT ?? 8787}`,
-      '/mcp': `http://127.0.0.1:${process.env.PORT ?? 8787}`,
+      // Keep the browser's Host header: the server's same-host CSRF check compares it with Origin,
+      // and the string shorthand rewrites it (changeOrigin), which blocked every write in dev.
+      '/api': { target: `http://127.0.0.1:${process.env.PORT ?? 8787}`, changeOrigin: false },
+      '/mcp': { target: `http://127.0.0.1:${process.env.PORT ?? 8787}`, changeOrigin: false },
     },
   },
   plugins: [
@@ -24,8 +26,8 @@ export default defineConfig({
         name: 'ADHDial',
         short_name: 'ADHDial',
         description: 'Dial in. A calm task, project and second-brain app built for ADHD minds.',
-        theme_color: '#44698F',
-        background_color: '#F1F3F2',
+        theme_color: '#56658C',
+        background_color: '#E9EDF5',
         display: 'standalone',
         start_url: '/',
         scope: '/',

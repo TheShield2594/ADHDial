@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { AlarmClock, CalendarDays, CalendarPlus, Check, Hourglass, ListChecks, Moon, Play, Repeat as RepeatIcon, Star, Trash2, Undo2 } from 'lucide-react'
 import { CARRY_PROMPT_AT, carryCount, isSnoozed, projectColor, repeatLabel } from '../../shared/model'
 import { useStore, type Task } from '../store'
@@ -6,6 +8,7 @@ import { useFocus } from '../lib/focus'
 import { completeTask, letGoTask, parkSomeday } from '../lib/undo'
 import { addDays, dayKey, fmtMinutes, prettyDay } from '../lib/util'
 import { EnergyChip, Ring } from './bits'
+import { SwapBigDialog } from './BigThree'
 
 export function Checkbox({ task, big }: { task: Task; big?: boolean }) {
   const reopen = useStore((s) => s.reopenTask)
@@ -88,6 +91,9 @@ export function TaskRow({
   const stepsDone = task.steps.filter((s) => s.done).length
   const today = dayKey()
   const isToday = task.plannedFor === today
+  const bigFull = useStore((s) => s.tasks.filter((t) => t.plannedFor === today && t.big && t.status !== 'done').length >= s.settings.bigLimit)
+  const bigLimit = useStore((s) => s.settings.bigLimit)
+  const [swapping, setSwapping] = useState(false)
 
   return (
     // A plain container: the title is the button that opens the task, and its hit area is
@@ -145,10 +151,11 @@ export function TaskRow({
           )}
           {isToday && (
             <button
-              className={`icon-btn ${task.big ? 'starred' : ''}`}
-              title={task.big ? 'Remove from Big 3' : 'Make it one of today’s Big 3'}
-              aria-label="Toggle Big 3"
-              onClick={() => (task.big ? updateTask(task.id, { big: false }) : planForToday(task.id, true))}
+              className={`icon-btn star ${task.big ? 'starred' : ''}`}
+              title={task.big ? `Move out of Big ${bigLimit}` : `Make it one of today’s Big ${bigLimit}`}
+              aria-label={`Big ${bigLimit}: “${task.title}”`}
+              aria-pressed={task.big}
+              onClick={() => (task.big ? updateTask(task.id, { big: false }) : bigFull ? setSwapping(true) : planForToday(task.id, true))}
             >
               <Star size={17} />
             </button>
@@ -156,7 +163,7 @@ export function TaskRow({
           <button
             className="icon-btn play"
             title="Focus on this"
-            aria-label="Focus on this"
+            aria-label={`Focus on “${task.title}”`}
             onClick={() => {
               setFocusTask(task.id)
               go('focus')
@@ -166,6 +173,16 @@ export function TaskRow({
           </button>
         </div>
       )}
+      {/* Portalled: a row can be mid-drag (transformed), which would trap a fixed-position modal.
+          React still bubbles portal events through this row, so stop the pointer events here,
+          or a press on the dialog could start dragging the board card behind it. */}
+      {swapping &&
+        createPortal(
+          <div onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()}>
+            <SwapBigDialog task={task} onClose={() => setSwapping(false)} />
+          </div>,
+          document.body,
+        )}
       {done && (
         <span className="task-actions always">
           <Undo2 size={15} className="muted" aria-hidden="true" />
