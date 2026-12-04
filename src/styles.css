@@ -46,6 +46,7 @@
   --logo-dot: #f3f5f4;
   --shadow: 0 1px 2px rgb(45 58 69 / 0.04), 0 4px 14px rgb(45 58 69 / 0.06);
   --shadow-lg: 0 12px 44px rgb(45 58 69 / 0.16);
+  --scrim: rgb(21 19 31 / 0.4);
   --r: 14px;
   --r-sm: 10px;
   --font: 'Atkinson Hyperlegible', system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -85,6 +86,7 @@
   --logo-arc: #9cc8aa;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.25), 0 4px 14px rgb(0 0 0 / 0.2);
   --shadow-lg: 0 12px 44px rgb(0 0 0 / 0.45);
+  --scrim: rgb(21 19 31 / 0.4);
   color-scheme: dark;
 }
 
@@ -713,7 +715,7 @@ kbd {
   color: var(--success);
 }
 .sync-badge.warn {
-  color: var(--urgent-ink);
+  color: var(--warn-ink);
 }
 .next-event {
   display: flex;
@@ -737,16 +739,27 @@ kbd {
 }
 .events li {
   display: grid;
-  grid-template-columns: 4.6rem 1fr;
+  grid-template-columns: auto 4.6rem 1fr;
   gap: 0.6rem;
   padding: 0.45rem 0.5rem;
   border-radius: var(--r-sm);
   font-size: 0.92rem;
-  border-left: 3px solid var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+}
+.events li::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  align-self: center;
 }
 .events li.past {
   opacity: 0.45;
-  border-left-color: var(--line-strong);
+  border-color: var(--line-strong);
+}
+.events li.past::before {
+  background: var(--line-strong);
 }
 .events li.now {
   background: var(--accent-soft);
@@ -1634,7 +1647,7 @@ kbd {
 .palette-wrap {
   position: fixed;
   inset: 0;
-  background: rgb(21 19 31 / 0.4);
+  background: var(--scrim);
   backdrop-filter: blur(3px);
   z-index: 50;
   animation: fade 0.2s;
@@ -2009,8 +2022,7 @@ kbd {
 }
 .project-card {
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-top: 5px solid var(--c);
+  border: 1px solid color-mix(in srgb, var(--c) 40%, var(--line));
   border-radius: var(--r);
   padding: 1.25rem;
   text-decoration: none;
@@ -2053,12 +2065,11 @@ kbd {
 h1 .emoji {
   margin-right: 0.4rem;
 }
-/* The board's emoji opens the emoji & colour picker; its underline shows the project colour. */
+/* The board's emoji opens the emoji & colour picker; its border shows the project colour. */
 .emoji-btn {
   font: inherit;
   background: var(--surface-2);
-  border: 0;
-  border-bottom: 3px solid var(--c, var(--line));
+  border: 1px solid color-mix(in srgb, var(--c, var(--line)) 40%, var(--line));
   border-radius: 12px;
   padding: 0.1rem 0.35rem;
   cursor: pointer;
@@ -3012,7 +3023,7 @@ h1 .emoji {
 .tour-scrim {
   position: fixed;
   inset: 0;
-  background: rgb(21 19 31 / 0.4);
+  background: var(--scrim);
   animation: fade 0.2s;
 }
 .tour-spot {
