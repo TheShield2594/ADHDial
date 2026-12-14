@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, Compass, CornerDownLeft, FileText, Inbox, ListTodo, Mic, MicOff, Search, X } from 'lucide-react'
+import { ArrowRight, Compass, CornerDownLeft, Dices, FileText, Inbox, ListTodo, Mic, MicOff, Search, X } from 'lucide-react'
 import { useStore } from '../store'
 import { go, useUI, type View } from '../lib/nav'
 import { startTour } from '../lib/tour'
@@ -12,6 +12,7 @@ type Item =
   | { kind: 'open-note'; key: string; id: string; label: string }
   | { kind: 'nav'; key: string; view: View; label: string }
   | { kind: 'tour'; key: string; label: string }
+  | { kind: 'pick'; key: string; label: string }
 
 const NAV: { view: View; label: string }[] = [
   { view: 'today', label: 'Go to Today' },
@@ -34,6 +35,7 @@ export function CommandPalette() {
   const open = useUI((s) => s.paletteOpen)
   const setOpen = useUI((s) => s.setPalette)
   const openTask = useUI((s) => s.openTask)
+  const setPicking = useUI((s) => s.setPicking)
   const tasks = useStore((s) => s.tasks)
   const notes = useStore((s) => s.notes)
   const addTask = useStore((s) => s.addTask)
@@ -112,9 +114,11 @@ export function CommandPalette() {
       .slice(0, 4)
       .map((n) => ({ kind: 'open-note' as const, key: `n:${n.id}`, id: n.id, label: n.title || 'Untitled note' }))
     const navHits = NAV.filter((n) => !lq || n.label.toLowerCase().includes(lq)).map((n) => ({ kind: 'nav' as const, key: `v:${n.view}`, ...n }))
+    const pickLabel = 'Pick for me'
+    const pickHit = !lq || [pickLabel, 'stuck', 'decide', 'what next', 'random'].some((w) => w.toLowerCase().includes(lq))
     const tourLabel = 'Show me around (guided tour)'
     const tourHit = !lq || [tourLabel, 'help', 'guide', 'how', 'walkthrough'].some((w) => w.toLowerCase().includes(lq))
-    return [...out, ...taskHits, ...noteHits, ...navHits, ...(tourHit ? [{ kind: 'tour' as const, key: 'tour', label: tourLabel }] : [])]
+    return [...out, ...taskHits, ...noteHits, ...(pickHit ? [{ kind: 'pick' as const, key: 'pick', label: pickLabel }] : []), ...navHits, ...(tourHit ? [{ kind: 'tour' as const, key: 'tour', label: tourLabel }] : [])]
   }, [q, tasks, notes])
 
   const selIndex = Math.max(0, items.findIndex((i) => i.key === selKey))
@@ -159,6 +163,10 @@ export function CommandPalette() {
       case 'tour':
         close()
         startTour()
+        return
+      case 'pick':
+        close()
+        setPicking(true)
     }
   }
 
@@ -283,6 +291,11 @@ export function CommandPalette() {
                 {it.kind === 'nav' && (
                   <>
                     <ArrowRight size={16} aria-hidden="true" /> <span>{it.label}</span>
+                  </>
+                )}
+                {it.kind === 'pick' && (
+                  <>
+                    <Dices size={16} aria-hidden="true" /> <span>{it.label}</span>
                   </>
                 )}
                 {it.kind === 'tour' && (

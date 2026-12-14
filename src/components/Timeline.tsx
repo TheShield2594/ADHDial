@@ -4,6 +4,8 @@ import { useStore, type Task } from '../store'
 import { useUI } from '../lib/nav'
 import { blockTime, calendarReady, type CalEvent } from '../lib/calendar'
 import { dayEnd, planTimeline } from '../lib/timeline'
+import { Checkbox, StarButton } from './TaskRow'
+import { ENERGY } from './bits'
 
 const PX_PER_MIN = 1.6
 const MIN = 60_000
@@ -70,7 +72,7 @@ export function Timeline({ tasks, events, now }: { tasks: Task[]; events: CalEve
     (a, b) => a.start - b.start,
   )) {
     const top = Math.max(y(item.start), bottom + 2)
-    const height = Math.max(24, y(item.end) - y(item.start))
+    const height = Math.max(32, y(item.end) - y(item.start))
     box.set(item.key, { top, height })
     bottom = top + height
   }
@@ -96,37 +98,43 @@ export function Timeline({ tasks, events, now }: { tasks: Task[]; events: CalEve
             <span className="tl-title">{b.title}</span>
           </div>
         ))}
-        {slots.map((s) => (
-          <div
-            key={s.task.id}
-            role="button"
-            tabIndex={0}
-            className={`tl-item tl-task ${s.task.energy ? `energy-${s.task.energy}` : ''} ${s.task.big ? 'is-big' : ''} ${s.blocked ? 'blocked' : ''}`}
-            style={box.get(`t:${s.task.id}`)}
-            onClick={() => openTask(s.task.id)}
-            onKeyDown={(e) => {
-              if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-                e.preventDefault()
-                openTask(s.task.id)
-              }
-            }}
-          >
-            <span className="tl-time">
-              {hm(s.start)}–{hm(s.end)}
-              {s.guessed && <span title="No estimate yet, so this is a guess"> · about</span>}
-              {s.blocked && ' · on your calendar'}
-            </span>
-            <span className="tl-title">{s.task.title}</span>
-            {canBlock && !s.blocked && <BlockButton task={s.task} start={s.start} minutes={Math.round((s.end - s.start) / MIN)} />}
-          </div>
-        ))}
+        {slots.map((s) => {
+          const E = s.task.energy ? ENERGY[s.task.energy] : null
+          return (
+            // Like a list row: the title is the button that opens the task, stretched over the
+            // block, and the checkbox, star and Block it sit above it as their own controls.
+            <div
+              key={s.task.id}
+              className={`tl-item tl-task ${s.task.energy ? `energy-${s.task.energy}` : ''} ${s.task.big ? 'is-big' : ''} ${s.blocked ? 'blocked' : ''}`}
+              style={box.get(`t:${s.task.id}`)}
+            >
+              <Checkbox task={s.task} />
+              <span className="tl-time">
+                {hm(s.start)}–{hm(s.end)}
+                {s.guessed && <span title="No estimate yet, so this is a guess"> · about</span>}
+                {s.blocked && ' · on your calendar'}
+              </span>
+              <button type="button" className="tl-title task-open" onClick={() => openTask(s.task.id)}>
+                {s.task.title}
+              </button>
+              {E && (
+                <span className="tl-energy" title={`${E.label} energy`}>
+                  <E.Icon size={13} aria-hidden="true" />
+                  <span className="sr-only">{E.label} energy</span>
+                </span>
+              )}
+              {canBlock && !s.blocked && <BlockButton task={s.task} start={s.start} minutes={Math.round((s.end - s.start) / MIN)} />}
+              <StarButton task={s.task} />
+            </div>
+          )
+        })}
         <div className="tl-now" style={{ top: y(now) }} aria-label={`Now, ${hm(now)}`}>
           <span>Now</span>
         </div>
       </div>
       {tasks.length === 0 && <p className="muted small">Nothing planned yet. The gaps are yours.</p>}
       {overflow.length > 0 && <Overflow tasks={overflow} end={end} onMove={rollOver} />}
-      <p className="muted small">Tasks without an estimate get 15 minutes. Drag them into your own order in the list view.</p>
+      <p className="muted small">Tasks without an estimate get 15 minutes. To change the order, drag them in the list view.</p>
     </section>
   )
 }

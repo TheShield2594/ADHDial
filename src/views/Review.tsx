@@ -223,7 +223,7 @@ export function Review() {
         className="btn btn-primary btn-lg btn-block"
         onClick={() => {
           saveReview(week, intent.trim())
-          celebrate()
+          celebrate(true)
           setDone(true)
         }}
       >

@@ -25,6 +25,7 @@ import { Auth } from './views/Auth'
 import { Tour } from './components/Tour'
 import { startTour } from './lib/tour'
 import { ToastHost } from './components/Toast'
+import { PickerHost } from './components/Picker'
 import { useChimes } from './lib/chimes'
 
 function Welcome() {
@@ -178,6 +179,17 @@ export default function App() {
 
   return (
     <div className="shell">
+      {/* Hash links are routes here, so the skip link moves focus by hand instead of navigating. */}
+      <a
+        href="#main"
+        className="skip-link"
+        onClick={(e) => {
+          e.preventDefault()
+          document.getElementById('main')?.focus()
+        }}
+      >
+        Skip to content
+      </a>
       <Sidebar current={route.view} />
       <header className="mobile-top">
         <a href="#/today" className="brand">
@@ -205,12 +217,13 @@ export default function App() {
           </a>
         </div>
       </header>
-      <main className="main" key={route.view + (route.id ?? '')}>
+      <main className="main" id="main" tabIndex={-1} key={route.view + (route.id ?? '')}>
         {page}
       </main>
       <TabBar current={route.view} />
       <TaskDrawer key={openTaskId ?? 'none'} />
       <CommandPalette />
+      <PickerHost />
       <Tour />
       <ToastHost />
     </div>

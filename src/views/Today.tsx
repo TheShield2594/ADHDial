@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { CalendarDays, Compass, Dices, Hourglass, List, Play, Plus, Rows3, Sparkles, Star } from 'lucide-react'
-import { getData, useStore, type Energy, type Task } from '../store'
-import { byOrder, isSnoozed, pickPool, reviewWeek, weekdayOf, weekOf } from '../../shared/model'
-import { go, useUI } from '../lib/nav'
-import { useFocus } from '../lib/focus'
-import { addDays, dayKey, fmtMinutes, greeting, pick, clockIn } from '../lib/util'
+import { CalendarDays, Compass, Dices, Hourglass, List, Plus, Rows3, Sparkles, Star } from 'lucide-react'
+import { useStore, type Energy, type Task } from '../store'
+import { byOrder, isSnoozed, reviewWeek, weekdayOf, weekOf } from '../../shared/model'
+import { PICK_USED, useUI } from '../lib/nav'
+import { addDays, dayKey, fmtMinutes, greeting, clockIn } from '../lib/util'
 import { EnergyPicker } from '../components/bits'
 import { DayDial } from '../components/DayDial'
 import { PromoteDialog } from '../components/BigThree'
@@ -12,7 +11,6 @@ import { CarryPrompt, TaskRow } from '../components/TaskRow'
 import { ReorderList } from '../components/ReorderList'
 import { Timeline } from '../components/Timeline'
 import { useCalendar, type CalEvent } from '../lib/calendar'
-import { Dialog } from '../components/Dialog'
 import { useNow } from '../lib/now'
 import { PageHelp } from '../components/Tour'
 
@@ -171,10 +169,11 @@ function Clock() {
     return () => clearInterval(t)
   }, [])
   return (
-    <div className="clock" aria-label="Current time">
+    // A real <time>: screen readers read the visible text, which is the time and date.
+    <time className="clock" dateTime={now.toISOString()}>
       <span className="clock-time">{now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</span>
       <span className="clock-date">{now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</span>
-    </div>
+    </time>
   )
 }
 
@@ -274,53 +273,6 @@ function CheckInStrip({ today }: { today: string }) {
   )
 }
 
-/**
- * "Pick for me": a random one of the few best-ranked tasks, ranked exactly like the assistant's
- * suggest_next. Today's plan first; when nothing is planned, Up next.
- */
-function Picker({ today, energy, onClose }: { today: string; energy: Energy | null; onClose: () => void }) {
-  const setFocusTask = useFocus((s) => s.setTask)
-  const choose = (not?: string) => {
-    const pool = pickPool(getData(), today, energy)
-    return pick(pool.length > 1 ? pool.filter((t) => t.id !== not) : pool)
-  }
-  const [choice, setChoice] = useState<Task | undefined>(() => choose())
-  if (!choice)
-    return (
-      <Dialog onClose={onClose}>
-          <h2>Nothing on deck</h2>
-          <p className="muted">Nothing is ready to pick from yet. Add something for today, or enjoy the free time.</p>
-          <button className="btn" onClick={onClose}>
-            OK
-          </button>
-      </Dialog>
-    )
-  return (
-    <Dialog onClose={onClose} className="pick">
-        <p className="eyebrow">How about…</p>
-        <h2>{choice.title}</h2>
-        {choice.steps.find((s) => !s.done) && (
-          <p className="muted">First tiny step: {choice.steps.find((s) => !s.done)!.text}</p>
-        )}
-        <div className="row gap wrap center">
-          <button
-            className="btn btn-primary"
-            onClick={() => {
-              setFocusTask(choice.id)
-              onClose()
-              go('focus')
-            }}
-          >
-            <Play size={16} /> Let’s go
-          </button>
-          <button className="btn" onClick={() => setChoice(choose(choice.id))}>
-            <Dices size={16} /> Another
-          </button>
-        </div>
-    </Dialog>
-  )
-}
-
 export function Today() {
   const now = useNow()
   const tasks = useStore((s) => s.tasks)
@@ -334,7 +286,8 @@ export function Today() {
   const carryForward = useStore((s) => s.carryForward)
   const openTask = useUI((s) => s.openTask)
   const [title, setTitle] = useState('')
-  const [picking, setPicking] = useState(false)
+  const setPicking = useUI((s) => s.setPicking)
+  const picking = useUI((s) => s.picking)
   const [promoting, setPromoting] = useState(false)
   const [mode, setMode] = useLocal('adhdial-today-view', 'list')
   const cal = useCalendar(today)
@@ -349,7 +302,7 @@ export function Today() {
       carried: tasks.filter((t) => t.plannedFor && t.plannedFor < today && t.status !== 'done' && t.status !== 'waiting'),
       doneToday: tasks.filter((t) => t.doneAt && dayKey(new Date(t.doneAt)) === today),
       quickWins: tasks
-        .filter((t) => t.status === 'next' && t.plannedFor !== today && !isSnoozed(t, today) && t.energy === 'low' && (t.estimate ?? 99) <= 15)
+        .filter((t) => t.status === 'next' && !(t.plannedFor && t.plannedFor <= today) && !isSnoozed(t, today) && t.energy === 'low' && (t.estimate ?? 99) <= 15)
         .slice(0, 3),
     }
   }, [tasks, today])
@@ -362,6 +315,18 @@ export function Today() {
   const plannedMin = [...big, ...rest].reduce((a, t) => a + Math.max(0, (t.estimate ?? 0) - t.spent), 0)
   const unestimated = [...big, ...rest].filter((t) => t.estimate == null).length
   const emptySlots = Math.max(0, settings.bigLimit - big.length)
+
+  // "Feeling stuck?" only when it could help: Pick for me hasn't been tried yet, or there's a plan
+  // and nothing has been ticked off for a couple of hours. Re-read whenever the picker closes.
+  let pickUsed = picking
+  try {
+    pickUsed ||= localStorage.getItem(PICK_USED) === '1'
+  } catch {
+    /* storage blocked: keep offering the tips */
+  }
+  const lastDone = tasks.reduce((a, t) => Math.max(a, t.doneAt ?? 0), 0)
+  const quietStretch = big.length + rest.length > 0 && now - lastDone > 2 * 60 * 60_000
+  const showTips = !pickUsed || quietStretch
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -403,6 +368,7 @@ export function Today() {
         </div>
       )}
 
+      <div className="today-bar">
       <div className="seg today-mode" role="radiogroup" aria-label="Show today as">
         <button role="radio" aria-checked={mode !== 'timeline'} className={`seg-btn ${mode !== 'timeline' ? 'on' : ''}`} onClick={() => setMode('list')}>
           <List size={16} /> List
@@ -411,20 +377,19 @@ export function Today() {
           <Rows3 size={16} /> Timeline
         </button>
       </div>
+      <button className="btn btn-sm today-pick" onClick={() => setPicking(true)}>
+        <Dices size={15} /> Pick for me
+      </button>
+      </div>
 
       <div className="today-grid">
         <div>
           {mode === 'timeline' && (
             <section className="section">
-              <div className="row gap">
-                <form className="add-row grow" onSubmit={submit}>
-                  <Plus size={18} />
-                  <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add something for today…" aria-label="Add something for today" />
-                </form>
-                <button className="btn btn-sm" onClick={() => setPicking(true)}>
-                  <Dices size={15} /> Pick for me
-                </button>
-              </div>
+              <form className="add-row" onSubmit={submit}>
+                <Plus size={18} />
+                <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add something for today…" aria-label="Add something for today" />
+              </form>
               <Timeline tasks={[...big, ...rest]} events={cal.available ? cal.events : []} now={now} />
             </section>
           )}
@@ -434,7 +399,7 @@ export function Today() {
           <section className="section" data-tour="big3">
             <div className="section-head">
               <h2>
-                <Star size={18} className="accent" /> Big {settings.bigLimit}
+                <Star size={18} className="big-star" aria-hidden="true" /> Big {settings.bigLimit}
               </h2>
               <span className="muted small">What actually matters today</span>
             </div>
@@ -459,9 +424,6 @@ export function Today() {
           <section className="section">
             <div className="section-head">
               <h2>Also today</h2>
-              <button className="btn btn-sm" onClick={() => setPicking(true)}>
-                <Dices size={15} /> Pick for me
-              </button>
             </div>
             <form className="add-row" onSubmit={submit}>
               <Plus size={18} />
@@ -543,6 +505,7 @@ export function Today() {
             </section>
           )}
 
+          {showTips && (
           <section className="card tip">
             <h3>Feeling stuck?</h3>
             <ul>
@@ -551,11 +514,11 @@ export function Today() {
               <li>Hit <b>Pick for me</b> to skip the decision.</li>
             </ul>
           </section>
+          )}
         </aside>
       </div>
 
       {promoting && <PromoteDialog tasks={rest} onClose={() => setPromoting(false)} />}
-      {picking && <Picker today={today} energy={check?.energy ?? null} onClose={() => setPicking(false)} />}
     </div>
   )
 }

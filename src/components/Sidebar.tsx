@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Cloud, CloudOff, Compass, FolderKanban, HardDrive, RefreshCw, Inbox, ListTodo, NotebookPen, Settings, Sparkles, Sun, Sunset, Timer, Zap } from 'lucide-react'
 import { useStore } from '../store'
 import { go, useUI, type View } from '../lib/nav'
@@ -99,6 +99,10 @@ export function Sidebar({ current }: { current: View }) {
 /** Bottom tab bar for phones — five targets max, big hit areas. */
 export function TabBar({ current }: { current: View }) {
   const setPalette = useUI((s) => s.setPalette)
+  const setPicking = useUI((s) => s.setPicking)
+  // Tap to brain-dump; press and hold for Pick for me, in thumb reach from any page.
+  const hold = useRef<{ timer?: ReturnType<typeof setTimeout>; fired: boolean }>({ fired: false })
+  const cancelHold = () => clearTimeout(hold.current.timer)
   const tabs = ITEMS.filter((i) => ['today', 'inbox', 'focus', 'projects', 'notes'].includes(i.view))
   return (
     <nav className="tabbar" aria-label="Main">
@@ -108,7 +112,27 @@ export function TabBar({ current }: { current: View }) {
           <span>{label === 'Brain Dump' ? 'Dump' : label}</span>
         </a>
       ))}
-      <button className="tab-capture" onClick={() => setPalette(true)} aria-label="Brain dump">
+      <button
+        className="tab-capture"
+        aria-label="Brain dump"
+        title="Tap: brain dump · Hold: pick for me"
+        onPointerDown={() => {
+          hold.current.fired = false
+          hold.current.timer = setTimeout(() => {
+            hold.current.fired = true
+            navigator.vibrate?.(10)
+            setPicking(true)
+          }, 500)
+        }}
+        onPointerUp={cancelHold}
+        onPointerLeave={cancelHold}
+        onPointerCancel={cancelHold}
+        onContextMenu={(e) => e.preventDefault()}
+        onClick={() => {
+          if (hold.current.fired) hold.current.fired = false
+          else setPalette(true)
+        }}
+      >
         <Zap size={24} />
       </button>
       {tabs.slice(2, 4).map(({ view, label, Icon }) => (

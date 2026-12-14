@@ -69,18 +69,37 @@ export function chime(kind: 'start' | 'end' | 'warn' | 'anchor' = 'end') {
   })
 }
 
-/** A small dopamine hit for finishing. Calm mode / reduced motion swaps it for nothing. */
-export function celebrate(big = false) {
+/**
+ * A small dopamine hit for finishing. An ordinary task gets a small burst right where it was
+ * ticked; a Big 3 task (or a finished review) gets the full spread. Calm mode and reduced
+ * motion swap it for nothing.
+ */
+export function celebrate(big = false, from?: Element) {
   const calm = useStore.getState().settings.calm
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   if (calm || reduce) return
   // the scheme's own (muted) colours, so a celebration never turns into a strobe
   const colors = ['--accent', '--success', '--warn', '--effort'].map((v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim()).filter(Boolean)
   if (!colors.length) return
+  const r = from?.getBoundingClientRect()
+  if (!big) {
+    confetti({
+      particleCount: 16,
+      spread: 55,
+      startVelocity: 13,
+      gravity: 1.3,
+      ticks: 70,
+      scalar: 0.7,
+      origin: r ? { x: (r.left + r.width / 2) / innerWidth, y: (r.top + r.height / 2) / innerHeight } : { y: 0.7 },
+      colors,
+      disableForReducedMotion: true,
+    })
+    return
+  }
   confetti({
-    particleCount: big ? 140 : 50,
-    spread: big ? 100 : 60,
-    startVelocity: big ? 45 : 30,
+    particleCount: 140,
+    spread: 100,
+    startVelocity: 45,
     origin: { y: 0.7 },
     colors,
     disableForReducedMotion: true,
