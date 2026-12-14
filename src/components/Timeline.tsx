@@ -8,6 +8,8 @@ import { Checkbox, StarButton } from './TaskRow'
 import { ENERGY } from './bits'
 
 const PX_PER_MIN = 1.6
+/** How far (px) the now line must be from an hour mark before that hour's label shows too. */
+const NOW_CLEARANCE = 16
 const MIN = 60_000
 const hm = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 const hourLabel = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric' })
@@ -89,7 +91,8 @@ export function Timeline({ tasks, events, now }: { tasks: Task[]; events: CalEve
       <div className="timeline" style={{ height: Math.max(y(viewEnd), bottom) + 8 }}>
         {hours.map((h) => (
           <div key={h} className="tl-hour" style={{ top: y(h) }}>
-            <span>{hourLabel(h)}</span>
+            {/* The "Now" label takes this spot when it's close, so the two never overlap. */}
+            {Math.abs(y(h) - y(now)) >= NOW_CLEARANCE && <span>{hourLabel(h)}</span>}
           </div>
         ))}
         {busy.map((b) => (
