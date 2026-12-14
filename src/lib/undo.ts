@@ -19,12 +19,12 @@ export function letGoTask(id: string, verb = 'Let go of') {
 }
 
 /** Tick it off. Repeating tasks say when they'll be back. */
-export function completeTask(id: string, opts: { big?: boolean; patch?: Partial<Task> } = {}) {
+export function completeTask(id: string, opts: { big?: boolean; patch?: Partial<Task>; from?: Element } = {}) {
   const before = s().tasks.find((t) => t.id === id)
   if (!before || before.status === 'done') return
   const nextId = s().completeTask(id)
   if (opts.patch) s().updateTask(id, opts.patch)
-  celebrate(opts.big ?? before.big)
+  celebrate(opts.big ?? before.big, opts.from)
   const next = nextId ? s().tasks.find((t) => t.id === nextId) : undefined
   const when = next ? next.plannedFor ?? next.due : null
   const back = when && ({ Today: 'today', Tomorrow: 'tomorrow' }[prettyDay(when)] ?? `on ${prettyDay(when)}`)

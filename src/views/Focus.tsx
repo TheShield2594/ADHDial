@@ -254,7 +254,7 @@ export function Focus() {
         <aside className="focus-side">
           {task && (
             <section className="card">
-              <h3>Steps</h3>
+              <h2 className="card-title">Steps</h2>
               {nextStep && (
                 <p className="next-step">
                   <span className="eyebrow">Just do this</span>
@@ -281,9 +281,9 @@ export function Focus() {
           )}
 
           <section className="card">
-            <h3>
+            <h2 className="card-title">
               <ParkingSquare size={16} /> Thought parking lot
-            </h3>
+            </h2>
             <p className="muted small">Random thought? Park it here and keep going. It’ll wait in your Brain Dump.</p>
             <form
               className="inline-add"
@@ -309,9 +309,9 @@ export function Focus() {
           </section>
 
           <section className="card">
-            <h3>
+            <h2 className="card-title">
               <Headphones size={16} /> Atmosphere
-            </h3>
+            </h2>
             <button
               className={`btn btn-block ${noise ? 'btn-on' : ''}`}
               onClick={() => {

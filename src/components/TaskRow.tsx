@@ -21,11 +21,53 @@ export function Checkbox({ task, big }: { task: Task; big?: boolean }) {
       onClick={(e) => {
         e.stopPropagation()
         if (done) reopen(task.id)
-        else completeTask(task.id)
+        else completeTask(task.id, { from: e.currentTarget })
       }}
     >
       <Check size={big ? 18 : 14} strokeWidth={3} />
     </button>
+  )
+}
+
+/**
+ * The Big 3 star for a task planned today. When Big 3 is full it opens the swap list instead of
+ * refusing. Shared by list rows and timeline blocks so both behave the same.
+ */
+export function StarButton({ task }: { task: Task }) {
+  const planForToday = useStore((s) => s.planForToday)
+  const updateTask = useStore((s) => s.updateTask)
+  const today = dayKey()
+  const bigFull = useStore((s) => s.tasks.filter((t) => t.plannedFor === today && t.big && t.status !== 'done').length >= s.settings.bigLimit)
+  const bigLimit = useStore((s) => s.settings.bigLimit)
+  const [swapping, setSwapping] = useState(false)
+  return (
+    <>
+      <button
+        type="button"
+        className={`icon-btn star ${task.big ? 'starred' : ''}`}
+        title={task.big ? `Move out of Big ${bigLimit}` : `Make it one of today’s Big ${bigLimit}`}
+        aria-label={`Big ${bigLimit}: “${task.title}”`}
+        aria-pressed={task.big}
+        onClick={(e) => {
+          e.stopPropagation()
+          if (task.big) updateTask(task.id, { big: false })
+          else if (bigFull) setSwapping(true)
+          else planForToday(task.id, true)
+        }}
+      >
+        <Star size={17} />
+      </button>
+      {/* Portalled: a row can be mid-drag (transformed), which would trap a fixed-position modal.
+          React still bubbles portal events through this row, so stop the pointer events here,
+          or a press on the dialog could start dragging the board card behind it. */}
+      {swapping &&
+        createPortal(
+          <div onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
+            <SwapBigDialog task={task} onClose={() => setSwapping(false)} />
+          </div>,
+          document.body,
+        )}
+    </>
   )
 }
 
@@ -84,16 +126,12 @@ export function TaskRow({
 }) {
   const project = useStore((s) => (task.projectId ? s.projects.find((p) => p.id === task.projectId) : undefined))
   const planForToday = useStore((s) => s.planForToday)
-  const updateTask = useStore((s) => s.updateTask)
   const openTask = useUI((s) => s.openTask)
   const setFocusTask = useFocus((s) => s.setTask)
   const done = task.status === 'done'
   const stepsDone = task.steps.filter((s) => s.done).length
   const today = dayKey()
   const isToday = task.plannedFor === today
-  const bigFull = useStore((s) => s.tasks.filter((t) => t.plannedFor === today && t.big && t.status !== 'done').length >= s.settings.bigLimit)
-  const bigLimit = useStore((s) => s.settings.bigLimit)
-  const [swapping, setSwapping] = useState(false)
 
   return (
     // A plain container: the title is the button that opens the task, and its hit area is
@@ -149,17 +187,7 @@ export function TaskRow({
               <CalendarPlus size={17} />
             </button>
           )}
-          {isToday && (
-            <button
-              className={`icon-btn star ${task.big ? 'starred' : ''}`}
-              title={task.big ? `Move out of Big ${bigLimit}` : `Make it one of today’s Big ${bigLimit}`}
-              aria-label={`Big ${bigLimit}: “${task.title}”`}
-              aria-pressed={task.big}
-              onClick={() => (task.big ? updateTask(task.id, { big: false }) : bigFull ? setSwapping(true) : planForToday(task.id, true))}
-            >
-              <Star size={17} />
-            </button>
-          )}
+          {isToday && <StarButton task={task} />}
           <button
             className="icon-btn play"
             title="Focus on this"
@@ -173,16 +201,6 @@ export function TaskRow({
           </button>
         </div>
       )}
-      {/* Portalled: a row can be mid-drag (transformed), which would trap a fixed-position modal.
-          React still bubbles portal events through this row, so stop the pointer events here,
-          or a press on the dialog could start dragging the board card behind it. */}
-      {swapping &&
-        createPortal(
-          <div onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()}>
-            <SwapBigDialog task={task} onClose={() => setSwapping(false)} />
-          </div>,
-          document.body,
-        )}
       {done && (
         <span className="task-actions always">
           <Undo2 size={15} className="muted" aria-hidden="true" />
