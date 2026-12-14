@@ -124,7 +124,7 @@ export function WindDown() {
           // new tasks go on top, so add in reverse to keep the order she typed
           parseLines(dump).reverse().forEach((title) => addTask({ title, status: 'inbox' }))
           saveShutdown(note.trim())
-          celebrate(true)
+          celebrate()
           setDone(true)
         }}
       >

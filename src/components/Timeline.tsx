@@ -68,11 +68,13 @@ export function Timeline({ tasks, events, now }: { tasks: Task[]; events: CalEve
   // Short things still need room for a readable line, so a block never hides under the next one.
   const box = new Map<string, { top: number; height: number }>()
   let bottom = -Infinity
-  for (const item of [...busy.map((b) => ({ key: `e:${b.id}`, start: b.start, end: b.end })), ...slots.map((s) => ({ key: `t:${s.task.id}`, start: s.start, end: s.end }))].sort(
-    (a, b) => a.start - b.start,
-  )) {
+  // Task blocks are at least 44px, so the checkbox's full tap target fits inside the block.
+  for (const item of [
+    ...busy.map((b) => ({ key: `e:${b.id}`, start: b.start, end: b.end, min: 32 })),
+    ...slots.map((s) => ({ key: `t:${s.task.id}`, start: s.start, end: s.end, min: 44 })),
+  ].sort((a, b) => a.start - b.start)) {
     const top = Math.max(y(item.start), bottom + 2)
-    const height = Math.max(32, y(item.end) - y(item.start))
+    const height = Math.max(item.min, y(item.end) - y(item.start))
     box.set(item.key, { top, height })
     bottom = top + height
   }

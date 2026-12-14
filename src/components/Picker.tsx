@@ -4,6 +4,7 @@ import { addDays, pickPool } from '../../shared/model'
 import { getData, useStore, type Energy, type Task } from '../store'
 import { go, useUI } from '../lib/nav'
 import { useFocus } from '../lib/focus'
+import { useNow } from '../lib/now'
 import { clockIn, dayKey, fmtMinutes, pick } from '../lib/util'
 import { Dialog } from './Dialog'
 
@@ -32,7 +33,13 @@ export function PickerHost() {
 
 function Picker({ onClose }: { onClose: () => void }) {
   const setFocusTask = useFocus((s) => s.setTask)
-  const today = dayKey()
+  // A running block keeps its task, so a pick can't replace it mid-block.
+  const inBlock = useStore((s) => s.focus?.phase === 'focus')
+  const blockId = useStore((s) => s.focus?.taskId ?? null)
+  const blockTitle = useStore((s) => s.tasks.find((t) => t.id === s.focus?.taskId)?.title)
+  // Ticks while open, so the day and "done by" stay current.
+  const now = useNow()
+  const today = dayKey(new Date(now))
   const energy = useStore((s) => s.checkIns[today]?.energy ?? null)
   const choose = (not?: string) => {
     const pool = pickPool(getData(), today, energy)
@@ -50,6 +57,7 @@ function Picker({ onClose }: { onClose: () => void }) {
       </Dialog>
     )
   const step = choice.steps.find((s) => !s.done)
+  const midBlock = inBlock && blockId !== choice.id
   const left = choice.estimate != null ? Math.max(5, choice.estimate - choice.spent) : null
   return (
     <Dialog onClose={onClose} className="pick">
@@ -62,17 +70,34 @@ function Picker({ onClose }: { onClose: () => void }) {
         </p>
       )}
       {step && <p className="muted">First tiny step: {step.text}</p>}
+      {midBlock && (
+        <p className="muted small">
+          You’re mid-block{blockTitle ? ` on “${blockTitle}”` : ''}. Finish or stop that block, then this one is next.
+        </p>
+      )}
       <div className="row gap wrap center">
-        <button
-          className="btn btn-primary"
-          onClick={() => {
-            setFocusTask(choice.id)
-            onClose()
-            go('focus')
-          }}
-        >
-          <Play size={16} /> Let’s go
-        </button>
+        {midBlock ? (
+          <button
+            className="btn btn-primary"
+            onClick={() => {
+              onClose()
+              go('focus')
+            }}
+          >
+            <Play size={16} /> Back to the block
+          </button>
+        ) : (
+          <button
+            className="btn btn-primary"
+            onClick={() => {
+              setFocusTask(choice.id)
+              onClose()
+              go('focus')
+            }}
+          >
+            <Play size={16} /> Let’s go
+          </button>
+        )}
         <button className="btn" onClick={() => setChoice(choose(choice.id))}>
           <Dices size={16} /> Another
         </button>

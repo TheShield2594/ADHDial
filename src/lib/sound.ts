@@ -70,8 +70,8 @@ export function chime(kind: 'start' | 'end' | 'warn' | 'anchor' = 'end') {
 }
 
 /**
- * A small dopamine hit for finishing. An ordinary task gets a small burst right where it was
- * ticked; a Big 3 task (or a finished review) gets the full spread. Calm mode and reduced
+ * A small dopamine hit for finishing. Everything gets a small burst (at the checkbox when
+ * there is one); only a Big 3 task gets the full spread. Calm mode and reduced
  * motion swap it for nothing.
  */
 export function celebrate(big = false, from?: Element) {
