@@ -19,7 +19,14 @@ LABEL org.opencontainers.image.title="ADHDial" \
       org.opencontainers.image.source="https://github.com/TheShield2594/ADHDial" \
       org.opencontainers.image.version="${VERSION}"
 # su-exec lets the entrypoint fix /data ownership (bind mounts often arrive root-owned), then drop to the unprivileged `node` user.
-RUN apk add --no-cache su-exec
+# apk upgrade pulls Alpine security fixes (busybox, openssl) that land before a new base image ships.
+# The runtime only runs `node`, so drop the bundled npm/npx/corepack: their own dependencies
+# (tar, pacote, sigstore, cross-spawn, ...) are most of what image scanners flag.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache su-exec \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+           /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 WORKDIR /app
 ENV NODE_ENV=production DATA_DIR=/data PORT=8787 HOST=0.0.0.0 NODE_OPTIONS=--disable-warning=ExperimentalWarning
 COPY --from=deps /app/node_modules ./node_modules
