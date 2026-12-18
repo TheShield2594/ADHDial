@@ -47,6 +47,8 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          # Always fetch the newest node:22-alpine so OS security fixes reach the image.
+          pull: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: VERSION=${{ steps.meta.outputs.version }}
