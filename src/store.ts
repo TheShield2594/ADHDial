@@ -45,7 +45,6 @@ interface Actions {
   /** Undo helpers: put something back exactly as it was */
   restoreTask: (task: Task) => void
   restoreNote: (note: Note) => void
-  restoreProject: (project: Project, taskIds: string[]) => void
   /** Returns the id of the next copy when the task repeats */
   completeTask: (id: string) => string | null
   /** `restore` (from Undo) puts back the status, step ticks and breadcrumb from before completion */
@@ -164,7 +163,6 @@ export const useStore = create<State>()(
         },
         restoreTask: (task) => dispatch({ type: 'restoreTask', args: { task } }),
         restoreNote: (note) => dispatch({ type: 'restoreNote', args: { note } }),
-        restoreProject: (project, taskIds) => dispatch({ type: 'restoreProject', args: { project, taskIds } }),
         completeTask: (id) => {
           const t = get().tasks.find((x) => x.id === id)
           const nextId = t?.repeat && t.status !== 'done' ? uid() : null
