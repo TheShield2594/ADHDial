@@ -439,6 +439,10 @@ test('a let-go project can come back with its tasks', () => {
   assert.equal(undo.trash.projects.length, 0, 'Undo takes it out of the trash too')
   assert.equal(run(gone, { type: 'purgeTrash', args: { before: 1500 } }).trash.projects.length, 0)
   assert.deepEqual(normalize(gone).trash.projects, gone.trash.projects, 'survives export and import')
+  const both = run(gone, { type: 'deleteTask', args: { id: 'a', now: 1100 } }, { type: 'undeleteProject', args: { id: 'p' } }, { type: 'undeleteTask', args: { id: 'a' } })
+  assert.equal(both.tasks.find((t) => t.id === 'a').projectId, 'p', 'project first, then its task: still linked')
+  const sameId = run(d0, { type: 'addTask', args: { id: 'q', now: 1, draft: { title: 'shares an id' } } }, { type: 'deleteTask', args: { id: 'q', now: 9 } })
+  assert.equal(normalize(sameId).trash.tasks.length, 1, 'a live project never hides a let-go task with the same id')
   const { projects: _p, ...older } = gone.trash
   assert.equal(run({ ...d0, trash: older }, { type: 'deleteProject', args: { id: 'p', now: 5 } }).trash.projects.length, 1, 'data from before projects were kept')
 })

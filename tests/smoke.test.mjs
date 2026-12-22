@@ -369,13 +369,14 @@ test('let go: kept in the database for 30 days and restorable after a reload', a
   await ops(
     { type: 'addProject', args: { id: 'trashp', now: 30, project: { name: 'Old project' } } },
     { type: 'updateTask', args: { id: 'trash1', patch: { projectId: 'trashp' } } },
-    { type: 'deleteProject', args: { id: 'trashp', now: 5 } },
+    { type: 'deleteProject', args: { id: 'trashp' } }, // an older tab sends no time
   )
   const pdb = new DatabaseSync(path.join(dir, 'adhdial.db'))
-  const row = pdb.prepare("SELECT deleted_at, task_ids FROM projects WHERE id = 'trashp'").get()
+  const row = pdb.prepare("SELECT deleted_at, project FROM trashed_projects WHERE id = 'trashp'").get()
+  assert.equal(pdb.prepare("SELECT COUNT(*) AS n FROM projects WHERE id = 'trashp'").get().n, 0, 'an older server would not see it')
   pdb.close()
   assert.ok(row.deleted_at > 5, 'kept, stamped with the server’s time')
-  assert.deepEqual(JSON.parse(row.task_ids), ['trash1'])
+  assert.deepEqual(JSON.parse(row.project).taskIds, ['trash1'])
   await ops({ type: 'undeleteProject', args: { id: 'trashp' } })
   const s3 = (await a('/api/state')).body.data
   assert.ok(s3.projects.some((p) => p.id === 'trashp'))

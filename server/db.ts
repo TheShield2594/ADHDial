@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { applyOp, cleanFocus, defaultSettings, idleFocus, logicalDay, safeRepeat, seedData, type CheckIn, type Data, type FocusLog, type Note, type Op, type Project, type Settings, type Task } from '../shared/model.ts'
+import { applyOp, cleanFocus, defaultSettings, idleFocus, logicalDay, safeRepeat, seedData, type CheckIn, type Data, type FocusLog, type Note, type Op, type Project, type Settings, type Task, type Trash } from '../shared/model.ts'
 
 export const uid = () => randomUUID().replace(/-/g, '').slice(0, 12)
 export const secret = (bytes = 32) => randomBytes(bytes).toString('base64url')
@@ -192,10 +192,16 @@ const MIGRATIONS: string[] = [
     value TEXT NOT NULL
   );
   `,
-  // Projects can be let go of too, remembering which tasks were in them.
+  // Projects can be let go of too, remembering which tasks were in them. A table of their own, so
+  // an older server (after a rollback) never shows them as active or overwrites what they remember.
   `
-  ALTER TABLE projects ADD COLUMN deleted_at INTEGER;
-  ALTER TABLE projects ADD COLUMN task_ids TEXT;
+  CREATE TABLE trashed_projects (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    project TEXT NOT NULL,
+    deleted_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, id)
+  );
   `,
 ]
 
@@ -319,7 +325,7 @@ export class DB {
   listUsers = () => this.all('SELECT * FROM users ORDER BY created_at').map(this.toUser)
   /** People with something let go before `before`, which is due to be cleared out. */
   usersWithOldTrash = (before: number) =>
-    this.all('SELECT user_id FROM tasks WHERE deleted_at < ? UNION SELECT user_id FROM notes WHERE deleted_at < ? UNION SELECT user_id FROM projects WHERE deleted_at < ?', before, before, before).map((r) => str(r.user_id))
+    this.all('SELECT user_id FROM tasks WHERE deleted_at < ? UNION SELECT user_id FROM notes WHERE deleted_at < ? UNION SELECT user_id FROM trashed_projects WHERE deleted_at < ?', before, before, before).map((r) => str(r.user_id))
 
   createUser(u: { email: string; name: string; passwordHash: string; role: Role }, initial?: Data): User {
     const id = uid()
@@ -479,12 +485,11 @@ export class DB {
     for (const r of this.all('SELECT * FROM reviews WHERE user_id = ?', userId)) reviews[str(r.week)] = str(r.text)
     const taskRows = this.all('SELECT * FROM tasks WHERE user_id = ? ORDER BY created_at DESC', userId)
     const noteRows = this.all('SELECT * FROM notes WHERE user_id = ? ORDER BY updated_at DESC', userId)
-    const projectRows = this.all('SELECT * FROM projects WHERE user_id = ? ORDER BY created_at', userId)
     const gone = (r: Row) => numOrNull(r.deleted_at) !== null
     const byLetGo = (a: { deletedAt: number }, b: { deletedAt: number }) => b.deletedAt - a.deletedAt
     const data: Data = {
       tasks: taskRows.filter((r) => !gone(r)).map(taskFromRow),
-      projects: projectRows.filter((r) => !gone(r)).map(projectFromRow),
+      projects: this.all('SELECT * FROM projects WHERE user_id = ? ORDER BY created_at', userId).map(projectFromRow),
       notes: noteRows.filter((r) => !gone(r)).map(noteFromRow),
       checkIns,
       focusLog: this.all('SELECT * FROM focus_log WHERE user_id = ? ORDER BY at', userId).map(
@@ -498,7 +503,10 @@ export class DB {
       trash: {
         tasks: taskRows.filter(gone).map((r) => ({ ...taskFromRow(r), deletedAt: num(r.deleted_at) })).sort(byLetGo),
         notes: noteRows.filter(gone).map((r) => ({ ...noteFromRow(r), deletedAt: num(r.deleted_at) })).sort(byLetGo),
-        projects: projectRows.filter(gone).map((r) => ({ ...projectFromRow(r), taskIds: json<string[]>(r.task_ids, []), deletedAt: num(r.deleted_at) })).sort(byLetGo),
+        projects: this.all('SELECT project, deleted_at FROM trashed_projects WHERE user_id = ? ORDER BY deleted_at DESC', userId).flatMap((r) => {
+          const p = json<Omit<Trash['projects'][number], 'deletedAt'> | null>(r.project, null)
+          return p ? [{ ...p, deletedAt: num(r.deleted_at) }] : []
+        }),
       },
       focus: cleanFocus(json<unknown>(st.focus, null)),
     }
@@ -540,7 +548,6 @@ export class DB {
     // Let-go items live in the same tables, marked with `deleted_at`.
     const allTasks = (d: Data): (Task & { deletedAt?: number })[] => (d.trash?.tasks.length ? [...d.tasks, ...d.trash.tasks] : d.tasks)
     const allNotes = (d: Data): (Note & { deletedAt?: number })[] => (d.trash?.notes.length ? [...d.notes, ...d.trash.notes] : d.notes)
-    const allProjects = (d: Data): (Project & { taskIds?: string[]; deletedAt?: number })[] => (d.trash?.projects?.length ? [...d.projects, ...d.trash.projects] : d.projects)
     diff(allTasks(a), allTasks(b), (t) =>
       this.run(
         `INSERT OR REPLACE INTO tasks (user_id, id, title, notes, status, project_id, energy, estimate, spent, steps, planned_for, big, due, left_off, rolled_over, created_at, done_at, source, repeat, carried_from, sort_order, waiting_on, follow_up, snoozed_until, deleted_at)
@@ -573,9 +580,9 @@ export class DB {
       ),
       (id) => this.run('DELETE FROM tasks WHERE user_id = ? AND id = ?', userId, id),
     )
-    diff(allProjects(a), allProjects(b), (p) =>
+    diff(a.projects, b.projects, (p) =>
       this.run(
-        'INSERT OR REPLACE INTO projects (user_id, id, name, emoji, color, why, archived, created_at, deleted_at, task_ids) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        'INSERT OR REPLACE INTO projects (user_id, id, name, emoji, color, why, archived, created_at) VALUES (?,?,?,?,?,?,?,?)',
         userId,
         str(p.id),
         str(p.name),
@@ -584,10 +591,12 @@ export class DB {
         str(p.why),
         p.archived ? 1 : 0,
         num(p.createdAt, Date.now()),
-        numOrNull(p.deletedAt),
-        p.taskIds ? JSON.stringify(p.taskIds) : null,
       ),
       (id) => this.run('DELETE FROM projects WHERE user_id = ? AND id = ?', userId, id),
+    )
+    diff(a.trash?.projects ?? [], b.trash?.projects ?? [], ({ deletedAt, ...p }) =>
+      this.run('INSERT OR REPLACE INTO trashed_projects (user_id, id, project, deleted_at) VALUES (?,?,?,?)', userId, str(p.id), JSON.stringify(p), num(deletedAt)),
+      (id) => this.run('DELETE FROM trashed_projects WHERE user_id = ? AND id = ?', userId, id),
     )
     diff(allNotes(a), allNotes(b), (n) =>
       this.run(

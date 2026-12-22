@@ -913,11 +913,13 @@ export const ops = {
     if (!a.project || typeof a.project.id !== 'string' || d.projects.some((p) => p.id === a.project.id)) return d
     const ids = new Set(Array.isArray(a.taskIds) ? a.taskIds : [])
     const trash = trashOf(d)
+    const relink = <T extends Task>(t: T): T => (ids.has(t.id) && !t.projectId ? { ...t, projectId: a.project.id } : t)
     return {
       ...d,
       projects: [...d.projects, a.project],
-      tasks: d.tasks.map((t) => (ids.has(t.id) && !t.projectId ? { ...t, projectId: a.project.id } : t)),
-      trash: { ...trash, projects: trash.projects.filter((x) => x.id !== a.project.id) },
+      tasks: d.tasks.map(relink),
+      // Its tasks may be in Recently let go themselves: link those too, for when they come back.
+      trash: { ...trash, tasks: trash.tasks.map(relink), projects: trash.projects.filter((x) => x.id !== a.project.id) },
     }
   },
   /** Back from Recently let go. Tasks moved to another project since then stay where they are. */
@@ -1144,16 +1146,17 @@ export function normalize(input: unknown): Data {
   // Recently let go: anything without a let-go time (or that's also live) is left out.
   const tr = obj(d.trash) ? (d.trash as Partial<Trash>) : {}
   const when = (x: { deletedAt?: unknown }) => num(x.deletedAt, -1)
-  const live = new Set([...tasks.map((t) => t.id), ...notes.map((n) => n.id), ...projects.map((p) => p.id)])
+  // Ids are only unique within a kind.
+  const [liveTasks, liveNotes, liveProjects] = [tasks, notes, projects].map((list) => new Set(list.map((x) => x.id)))
   const trash: Trash = {
     tasks: (Array.isArray(tr.tasks) ? tr.tasks : [])
-      .filter((t): t is Trashed<Task> => obj(t) && typeof t.id === 'string' && typeof t.title === 'string' && when(t) >= 0 && !live.has(t.id))
+      .filter((t): t is Trashed<Task> => obj(t) && typeof t.id === 'string' && typeof t.title === 'string' && when(t) >= 0 && !liveTasks.has(t.id))
       .map((t) => ({ ...normalizeTask(t, now), deletedAt: when(t) })),
     notes: (Array.isArray(tr.notes) ? tr.notes : [])
-      .filter((n): n is Trashed<Note> => obj(n) && typeof n.id === 'string' && when(n) >= 0 && !live.has(n.id))
+      .filter((n): n is Trashed<Note> => obj(n) && typeof n.id === 'string' && when(n) >= 0 && !liveNotes.has(n.id))
       .map((n) => ({ ...cleanNote(n), deletedAt: when(n) })),
     projects: (Array.isArray(tr.projects) ? tr.projects : [])
-      .filter((p): p is Trash['projects'][number] => obj(p) && typeof p.id === 'string' && typeof p.name === 'string' && when(p) >= 0 && !live.has(p.id))
+      .filter((p): p is Trash['projects'][number] => obj(p) && typeof p.id === 'string' && typeof p.name === 'string' && when(p) >= 0 && !liveProjects.has(p.id))
       .map((p) => ({ ...cleanProject(p), taskIds: (Array.isArray(p.taskIds) ? p.taskIds : []).filter((x) => typeof x === 'string'), deletedAt: when(p) })),
   }
   const settings = cleanSettings({ ...defaultSettings, ...(obj(d.settings) ? d.settings : {}) })
