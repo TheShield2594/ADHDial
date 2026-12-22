@@ -297,6 +297,8 @@ app.post('/api/ops', auth, (req, res) => {
     const now = Date.now()
     for (const o of clean) {
       if ((o.type === 'deleteTask' || o.type === 'deleteNote') && typeof o.args.now === 'number') o.args = { ...o.args, now }
+      // Always stamped: a tab still on an older version sends no time, and its delete should be recoverable too.
+      if (o.type === 'deleteProject') o.args = { ...o.args, now }
       if (o.type === 'purgeTrash' && typeof o.args.before === 'number') o.args = { ...o.args, before: Math.min(o.args.before, now - TRASH_MS) }
     }
     res.json(db.apply(req.user!.id, clean))

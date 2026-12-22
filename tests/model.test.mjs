@@ -420,6 +420,33 @@ test('let go: kept in Recently let go for 30 days, restorable, never re-added', 
   assert.deepEqual(n.trash.notes, [])
 })
 
+test('a let-go project can come back with its tasks', () => {
+  const add = (id) => ({ type: 'addProject', args: { id, now: 1, project: { name: id } } })
+  const task = (id) => ({ type: 'addTask', args: { id, now: 1, draft: { title: id, projectId: 'p' } } })
+  const d0 = run(emptyData(), add('p'), add('q'), task('a'), task('b'))
+  const gone = run(d0, { type: 'deleteProject', args: { id: 'p', now: 1000 } })
+  assert.deepEqual(gone.projects.map((p) => p.id), ['q'])
+  assert.ok(gone.tasks.every((t) => t.projectId === null), 'its tasks stay')
+  assert.equal(run(gone, add('p')).projects.length, 1, 'a retried add never brings it back')
+
+  const back = run(gone, { type: 'updateTask', args: { id: 'b', patch: { projectId: 'q' } } }, { type: 'undeleteProject', args: { id: 'p' } })
+  assert.deepEqual(back.projects.find((p) => p.id === 'p'), d0.projects[0], 'restored exactly')
+  assert.equal(back.tasks.find((t) => t.id === 'a').projectId, 'p')
+  assert.equal(back.tasks.find((t) => t.id === 'b').projectId, 'q', 'moved since: stays put')
+  assert.equal(back.trash.projects.length, 0)
+
+  const undo = run(gone, { type: 'restoreProject', args: { project: d0.projects[0], taskIds: ['a', 'b'] } })
+  assert.equal(undo.trash.projects.length, 0, 'Undo takes it out of the trash too')
+  assert.equal(run(gone, { type: 'purgeTrash', args: { before: 1500 } }).trash.projects.length, 0)
+  assert.deepEqual(normalize(gone).trash.projects, gone.trash.projects, 'survives export and import')
+  const both = run(gone, { type: 'deleteTask', args: { id: 'a', now: 1100 } }, { type: 'undeleteProject', args: { id: 'p' } }, { type: 'undeleteTask', args: { id: 'a' } })
+  assert.equal(both.tasks.find((t) => t.id === 'a').projectId, 'p', 'project first, then its task: still linked')
+  const sameId = run(d0, { type: 'addTask', args: { id: 'q', now: 1, draft: { title: 'shares an id' } } }, { type: 'deleteTask', args: { id: 'q', now: 9 } })
+  assert.equal(normalize(sameId).trash.tasks.length, 1, 'a live project never hides a let-go task with the same id')
+  const { projects: _p, ...older } = gone.trash
+  assert.equal(run({ ...d0, trash: older }, { type: 'deleteProject', args: { id: 'p', now: 5 } }).trash.projects.length, 1, 'data from before projects were kept')
+})
+
 test('focus timer: shared ops agree on every device', () => {
   const M = 60_000
   const T = 1_800_000_000_000

@@ -29,7 +29,7 @@ function Secret({ value }: { value: string }) {
   const [show, setShow] = useState(false)
   return (
     <div className="copy-row">
-      <code>{show ? value : value.replace(/(adh_.{4}).+/, '$1••••••••••••')}</code>
+      <code tabIndex={0}>{show ? value : value.replace(/(adh_.{4}).+/, '$1••••••••••••')}</code>
       <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShow(!show)}>
         {show ? 'Hide' : 'Show'}
       </button>
@@ -146,7 +146,7 @@ export function Connections() {
           </li>
         </ol>
         <div className="copy-row">
-          <code>{mcpUrl}</code>
+          <code tabIndex={0}>{mcpUrl}</code>
           <CopyButton value={mcpUrl} />
         </div>
 
@@ -267,12 +267,12 @@ export function Connections() {
               <div className="field">
                 <p className="muted small">Add this as a second MCP server in Grok for Gmail, Slack, Notion and more (it asks you to sign in to each app the first time).</p>
                 <div className="copy-row">
-                  <code>{composioMcp.url}</code>
+                  <code tabIndex={0}>{composioMcp.url}</code>
                   <CopyButton value={composioMcp.url} />
                 </div>
                 {Object.entries(composioMcp.headers).map(([k, v]) => (
                   <div key={k} className="copy-row">
-                    <code>{k}: ••••••••</code>
+                    <code tabIndex={0}>{k}: ••••••••</code>
                     <CopyButton value={v} label={`Copy ${k}`} />
                   </div>
                 ))}

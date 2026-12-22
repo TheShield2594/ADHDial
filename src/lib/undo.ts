@@ -66,9 +66,9 @@ export function deleteNote(id: string) {
 export function deleteProject(id: string) {
   const project = s().projects.find((p) => p.id === id)
   if (!project) return
-  const taskIds = s().tasks.filter((t) => t.projectId === id).map((t) => t.id)
   s().deleteProject(id)
-  toast(`Deleted “${short(project.name)}”. Its tasks stay.`, () => s().restoreProject(project, taskIds))
+  // Undo brings back the let-go copy, which has any edits another device made before this delete arrived.
+  toast(`Let go of “${short(project.name)}”. Its tasks stay.`, () => s().undeleteProject(id))
 }
 
 /** Brain-dump item → note. Undo turns it back into the task it was. */

@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { applyOp, cleanFocus, defaultSettings, idleFocus, logicalDay, safeRepeat, seedData, type CheckIn, type Data, type FocusLog, type Note, type Op, type Project, type Settings, type Task } from '../shared/model.ts'
+import { applyOp, cleanFocus, defaultSettings, idleFocus, logicalDay, safeRepeat, seedData, type CheckIn, type Data, type FocusLog, type Note, type Op, type Project, type Settings, type Task, type Trash } from '../shared/model.ts'
 
 export const uid = () => randomUUID().replace(/-/g, '').slice(0, 12)
 export const secret = (bytes = 32) => randomBytes(bytes).toString('base64url')
@@ -192,6 +192,17 @@ const MIGRATIONS: string[] = [
     value TEXT NOT NULL
   );
   `,
+  // Projects can be let go of too, remembering which tasks were in them. A table of their own, so
+  // an older server (after a rollback) never shows them as active or overwrites what they remember.
+  `
+  CREATE TABLE trashed_projects (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    project TEXT NOT NULL,
+    deleted_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, id)
+  );
+  `,
 ]
 
 export interface PushSub {
@@ -314,7 +325,7 @@ export class DB {
   listUsers = () => this.all('SELECT * FROM users ORDER BY created_at').map(this.toUser)
   /** People with something let go before `before`, which is due to be cleared out. */
   usersWithOldTrash = (before: number) =>
-    this.all('SELECT user_id FROM tasks WHERE deleted_at < ? UNION SELECT user_id FROM notes WHERE deleted_at < ?', before, before).map((r) => str(r.user_id))
+    this.all('SELECT user_id FROM tasks WHERE deleted_at < ? UNION SELECT user_id FROM notes WHERE deleted_at < ? UNION SELECT user_id FROM trashed_projects WHERE deleted_at < ?', before, before, before).map((r) => str(r.user_id))
 
   createUser(u: { email: string; name: string; passwordHash: string; role: Role }, initial?: Data): User {
     const id = uid()
@@ -492,6 +503,10 @@ export class DB {
       trash: {
         tasks: taskRows.filter(gone).map((r) => ({ ...taskFromRow(r), deletedAt: num(r.deleted_at) })).sort(byLetGo),
         notes: noteRows.filter(gone).map((r) => ({ ...noteFromRow(r), deletedAt: num(r.deleted_at) })).sort(byLetGo),
+        projects: this.all('SELECT project, deleted_at FROM trashed_projects WHERE user_id = ? ORDER BY deleted_at DESC', userId).flatMap((r) => {
+          const p = json<Omit<Trash['projects'][number], 'deletedAt'> | null>(r.project, null)
+          return p ? [{ ...p, deletedAt: num(r.deleted_at) }] : []
+        }),
       },
       focus: cleanFocus(json<unknown>(st.focus, null)),
     }
@@ -579,6 +594,10 @@ export class DB {
       ),
       (id) => this.run('DELETE FROM projects WHERE user_id = ? AND id = ?', userId, id),
     )
+    diff(a.trash?.projects ?? [], b.trash?.projects ?? [], ({ deletedAt, ...p }) =>
+      this.run('INSERT OR REPLACE INTO trashed_projects (user_id, id, project, deleted_at) VALUES (?,?,?,?)', userId, str(p.id), JSON.stringify(p), num(deletedAt)),
+      (id) => this.run('DELETE FROM trashed_projects WHERE user_id = ? AND id = ?', userId, id),
+    )
     diff(allNotes(a), allNotes(b), (n) =>
       this.run(
         'INSERT OR REPLACE INTO notes (user_id, id, title, body, pinned, created_at, updated_at, deleted_at) VALUES (?,?,?,?,?,?,?,?)',
@@ -617,7 +636,7 @@ export class DB {
 }
 
 function emptyish(): Data {
-  return { tasks: [], projects: [], notes: [], checkIns: {}, focusLog: [], shutdowns: {}, settings: { ...defaultSettings }, onboarded: false, hiddenExternal: [], reviews: {}, trash: { tasks: [], notes: [] }, focus: idleFocus }
+  return { tasks: [], projects: [], notes: [], checkIns: {}, focusLog: [], shutdowns: {}, settings: { ...defaultSettings }, onboarded: false, hiddenExternal: [], reviews: {}, trash: { tasks: [], notes: [], projects: [] }, focus: idleFocus }
 }
 
 /** Same keys, and every value identical (`===`). */
@@ -653,6 +672,7 @@ function sameData(a: Data, b: Data): boolean {
     rec(a.reviews ?? {}, b.reviews ?? {}) &&
     list(a.trash?.tasks ?? [], b.trash?.tasks ?? []) &&
     list(a.trash?.notes ?? [], b.trash?.notes ?? []) &&
+    list(a.trash?.projects ?? [], b.trash?.projects ?? []) &&
     shallowSame(a.settings, b.settings) &&
     shallowSame(a.focus ?? idleFocus, b.focus ?? idleFocus) &&
     a.onboarded === b.onboarded

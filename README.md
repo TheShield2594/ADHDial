@@ -20,7 +20,7 @@ It's a self-hosted, multi-user app with no ads or tracking. Each person signs in
 | **Weekly review** | About ten minutes, once a week: the week's wins, Someday (keep or let go), each project's why and next step, what keeps being carried, and what next week is about. An optional nudge on a day you choose; never a streak. |
 | **Repeats & undo** | Tasks can repeat (daily, weekdays, weekly, every 2 weeks, monthly, or a custom rhythm such as every 3 days or Mon + Thu). "After I finish" counts the next date from completion, for chores like watering plants. Tick one off and a fresh copy comes back on its next date; missed ones are skipped, never piled up. Completing or letting go of anything shows an **Undo** toast instead of an "are you sure?" box. |
 | **Reminders** | Opt-in push notifications that arrive even when the app is closed: a focus block or break ending, a morning heads-up about what's due today, "Ready to pick today's three?", and a Wind Down nudge, each at an hour you choose, with quiet hours. Turned on per device in **Settings → Reminders**. |
-| **Recently let go** | Tasks and notes you let go of stay in **Settings → Recently let go** for 30 days, so changing your mind the next day costs one tap. |
+| **Recently let go** | Tasks, notes and projects you let go of stay in **Settings → Recently let go** for 30 days, so changing your mind the next day costs one tap. |
 | **Settings** | Light, dark or auto theme, **Calm mode**, timer defaults, limits, and JSON backup and restore. |
 
 The reasoning and evidence behind each feature (including where the evidence is weak) are in **[RESEARCH.md](./RESEARCH.md)**.

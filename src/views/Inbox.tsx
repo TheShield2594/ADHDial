@@ -103,7 +103,11 @@ export function Inbox() {
       </header>
 
       <section className="card dump" data-tour="dump">
+        <label className="field-title" htmlFor="dump-box">
+          What’s on your mind?
+        </label>
         <textarea
+          id="dump-box"
           ref={ref}
           rows={3}
           value={text}

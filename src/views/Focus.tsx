@@ -208,7 +208,7 @@ export function Focus() {
             <>
               <div className="row gap wrap center">
                 {PRESETS.map((m) => (
-                  <button key={m} className={`pill ${minutes === m ? 'on' : ''}`} onClick={() => setMinutes(m)}>
+                  <button key={m} aria-pressed={minutes === m} className={`pill ${minutes === m ? 'on' : ''}`} onClick={() => setMinutes(m)}>
                     {m}m
                   </button>
                 ))}
@@ -297,7 +297,7 @@ export function Focus() {
               }}
             >
               <Plus size={16} />
-              <input value={thought} onChange={(e) => setThought(e.target.value)} placeholder="e.g. text mom back" />
+              <input value={thought} onChange={(e) => setThought(e.target.value)} placeholder="e.g. text mom back" aria-label="Park a thought" />
             </form>
             {f.parking.length > 0 && (
               <ul className="parked">

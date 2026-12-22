@@ -23,6 +23,7 @@ colors:
   surface-2: "#dde3ef"
   line: "#d3daea"
   line-strong: "#b9c4db"
+  control: "#767e96"
   text: "#2b3350"
   text-2: "#424b69"
   muted: "#59627f"
@@ -175,7 +176,8 @@ The palette is cool and quiet: one hue family for the neutrals and accent, plus 
 - **Moonstone Haze** (bg): the page and the sidebar.
 - **Frost** (surface): cards, task rows, inputs, the active nav item.
 - **Periwinkle Wash** (surface-2): quiet fills such as chips, ghost-button hover, mood circles and kbd keys.
-- **Hairline** (line) and **Firm Hairline** (line-strong): card and input borders; line-strong for hover borders and dashed chips.
+- **Hairline** (line) and **Firm Hairline** (line-strong): card borders; line-strong for hover borders and dashed chips.
+- **Control Edge** (control): the resting border of inputs, search and add boxes, and task checkboxes. At least 3:1 on every neutral (WCAG 1.4.11). Cards and dividers keep the hairlines.
 - **Dusk Ink** (text): body and headings, about 11:1 on surface.
 - **Slate Ink** (text-2): secondary text and nav labels.
 - **Pewter** (muted): hints, metadata, placeholders, at least 4.5:1 on every surface.
@@ -274,10 +276,10 @@ The core repeated unit.
 - The compact variant tightens padding to 0.55rem 0.7rem.
 
 ### Inputs / Fields
-- **Style:** surface fill, 1.5px line border, 10px radius, 0.65rem 0.8rem padding, full width.
-- **Focus:** the border shifts to accent. Borderless editors (note body, titles) show focus on their container instead.
+- **Style:** surface fill, 1.5px control border, 10px radius, 0.65rem 0.8rem padding, full width.
+- **Focus:** the border shifts to accent, with an accent ring around it. Borderless editors (note body, titles) show focus on their container instead.
 - **Labels:** 0.9rem weight 700 above the field, hints in muted 0.82rem below.
-- **Checkboxes:** native checkboxes tinted sage (success) through `accent-color`.
+- **Checkboxes:** native checkboxes tinted deep sage (success-ink) through `accent-color`.
 
 ### Navigation
 - **Desktop sidebar:** 0.6rem 0.8rem items with 10px corners, text-2 at weight 700, and a leading Lucide icon. Hover fills surface-2. The active item lifts onto a surface fill with the Rest shadow, and its icon turns accent.
