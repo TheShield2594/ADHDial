@@ -84,7 +84,7 @@ export function Sidebar({ current }: { current: View }) {
       <div className="sidebar-foot">
         <FocusPill />
         <SyncBadge />
-        <a href="#/settings" className={current === 'settings' ? 'active' : ''}>
+        <a href="#/settings" className={current === 'settings' ? 'active' : ''} aria-current={current === 'settings' ? 'page' : undefined}>
           {account ? <span className="avatar">{(account.name || account.email)[0].toUpperCase()}</span> : <Settings size={19} />}
           <span className="acct">
             {account ? (account.name || account.email) : 'Settings'}
@@ -107,7 +107,7 @@ export function TabBar({ current }: { current: View }) {
   return (
     <nav className="tabbar" aria-label="Main">
       {tabs.slice(0, 2).map(({ view, label, Icon }) => (
-        <a key={view} href={`#/${view}`} className={current === view ? 'active' : ''}>
+        <a key={view} href={`#/${view}`} className={current === view ? 'active' : ''} aria-current={current === view ? 'page' : undefined}>
           <Icon size={22} />
           <span>{label === 'Brain Dump' ? 'Dump' : label}</span>
         </a>
@@ -136,7 +136,7 @@ export function TabBar({ current }: { current: View }) {
         <Zap size={24} />
       </button>
       {tabs.slice(2, 4).map(({ view, label, Icon }) => (
-        <a key={view} href={`#/${view}`} className={current === view ? 'active' : ''}>
+        <a key={view} href={`#/${view}`} className={current === view ? 'active' : ''} aria-current={current === view ? 'page' : undefined}>
           <Icon size={22} />
           <span>{label}</span>
         </a>

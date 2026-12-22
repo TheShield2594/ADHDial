@@ -192,7 +192,7 @@ export default function App() {
       </a>
       <Sidebar current={route.view} />
       <header className="mobile-top">
-        <a href="#/today" className="brand">
+        <a href="#/today" className="brand" aria-label="ADHDial, go to Today">
           <Logo size={26} />
           <span className="brand-name">
             ADHD<span>ial</span>

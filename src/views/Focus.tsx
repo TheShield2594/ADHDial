@@ -208,7 +208,7 @@ export function Focus() {
             <>
               <div className="row gap wrap center">
                 {PRESETS.map((m) => (
-                  <button key={m} className={`pill ${minutes === m ? 'on' : ''}`} onClick={() => setMinutes(m)}>
+                  <button key={m} aria-pressed={minutes === m} className={`pill ${minutes === m ? 'on' : ''}`} onClick={() => setMinutes(m)}>
                     {m}m
                   </button>
                 ))}

@@ -216,7 +216,7 @@ export function PeopleSection() {
         <div className="field">
           <span className="small">{link.label}</span>
           <div className="copy-row">
-            <code>{link.url}</code>
+            <code tabIndex={0}>{link.url}</code>
             <CopyButton value={link.url} />
           </div>
         </div>

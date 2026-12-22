@@ -37,7 +37,11 @@ function BlockButton({ task, start, minutes }: { task: Task; start: number; minu
         }
       }}
     >
-      <CalendarClock size={14} /> {state === 'done' ? 'Blocked ✓' : state === 'busy' ? 'Adding…' : state === 'error' ? 'Try again' : 'Block it'}
+      <CalendarClock size={14} />{' '}
+      {/* On a phone the idle label is there for screen readers only, so the task title keeps its room. */}
+      <span className={state === 'idle' ? 'tl-block-label' : ''}>
+        {state === 'done' ? 'Blocked ✓' : state === 'busy' ? 'Adding…' : state === 'error' ? 'Try again' : 'Block it'}
+      </span>
     </button>
   )
 }
@@ -75,9 +79,10 @@ export function Timeline({ tasks, events, now }: { tasks: Task[]; events: CalEve
   // Short things still need room for a readable line, so a block never hides under the next one.
   const box = new Map<string, { top: number; height: number }>()
   let bottom = -Infinity
+  // Events are at least 36px, so on a phone the time and title fit on two lines.
   // Task blocks are at least 46px (44px inside their 1px borders), so the checkbox's full tap target fits.
   for (const item of [
-    ...busy.map((b) => ({ key: `e:${b.id}`, start: b.start, end: b.end, min: 32 })),
+    ...busy.map((b) => ({ key: `e:${b.id}`, start: b.start, end: b.end, min: 36 })),
     ...slots.map((s) => ({ key: `t:${s.task.id}`, start: s.start, end: s.end, min: 46 })),
   ].sort((a, b) => a.start - b.start)) {
     const top = Math.max(y(item.start), bottom + 2)

@@ -21,6 +21,8 @@
   --muted: #56636d;
   --line: #dbe1e3;
   --line-strong: #c4cdd2;
+  /* edges of things you operate (inputs, checkboxes): at least 3:1 on every neutral */
+  --control: #7a848c;
 
   /* meanings */
   --accent: #5b88b4;
@@ -64,6 +66,7 @@
   --muted: #97a4ae;
   --line: #2f3942;
   --line-strong: #3d4852;
+  --control: #727e87;
 
   --accent: #80a8ce;
   --accent-strong: #4a6d8f;
@@ -100,6 +103,7 @@
   --muted: #6b645a;
   --line: #e1dbcf;
   --line-strong: #cdc4b4;
+  --control: #868077;
   --accent: #5f87a5;
   --accent-strong: #4a6d88;
   --accent-ink: #3d5c74;
@@ -114,6 +118,7 @@
   --muted: #a49b8c;
   --line: #36302a;
   --line-strong: #463f36;
+  --control: #7e776b;
   --accent: #8badc6;
   --accent-strong: #4f6b80;
   --accent-ink: #a9c3d6;
@@ -155,6 +160,7 @@
   --muted: #59627f;
   --line: #d3daea;
   --line-strong: #b9c4db;
+  --control: #767e96;
   --accent: #6f7fa6;
   --accent-strong: #56658c;
   --accent-ink: #45527a;
@@ -178,6 +184,7 @@
   --muted: #9aa4c0;
   --line: #313951;
   --line-strong: #3f4863;
+  --control: #777f99;
   --accent: #a7b6d6;
   --accent-strong: #56658c;
   --accent-ink: #c2cce4;
@@ -365,7 +372,7 @@ textarea,
 select {
   width: 100%;
   background: var(--surface);
-  border: 1.5px solid var(--line);
+  border: 1.5px solid var(--control);
   border-radius: var(--r-sm);
   padding: 0.65rem 0.8rem;
   outline: none;
@@ -375,6 +382,13 @@ input:focus,
 textarea:focus,
 select:focus {
   border-color: var(--accent);
+}
+/* The resting border is firm enough to see, so focus needs a ring, not just a change of hue. */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 1px;
 }
 textarea {
   resize: vertical;
@@ -386,7 +400,7 @@ textarea {
 }
 input[type='checkbox'] {
   width: auto;
-  accent-color: var(--success);
+  accent-color: var(--success-ink);
 }
 :focus-visible {
   outline: 2.5px solid var(--accent);
@@ -607,14 +621,14 @@ kbd {
   color: var(--muted);
 }
 .icon-btn.starred {
-  color: var(--warn);
+  color: var(--warn-ink);
 }
 .icon-btn.starred svg {
   fill: currentColor;
 }
 /* The Big 3 star is one colour everywhere: filled amber, like a starred row. */
 .big-star {
-  color: var(--warn);
+  color: var(--warn-ink);
   fill: currentColor;
 }
 .icon-btn.play:hover {
@@ -1046,6 +1060,7 @@ kbd {
 }
 .focus-pill.break {
   --fp: var(--success-ink);
+  color: var(--surface);
 }
 .focus-pill .pulse {
   width: 8px;
@@ -1062,7 +1077,6 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  opacity: 0.85;
   font-weight: 400;
   font-size: 0.85rem;
 }
@@ -1293,7 +1307,7 @@ kbd {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  border: 2px solid var(--line-strong);
+  border: 2px solid var(--control);
   background: var(--surface);
   display: grid;
   place-items: center;
@@ -1319,9 +1333,9 @@ kbd {
   color: var(--success);
 }
 .check.done {
-  background: var(--success);
-  border-color: var(--success);
-  color: var(--on-accent);
+  background: var(--success-ink);
+  border-color: var(--success-ink);
+  color: var(--surface);
   animation: pop 0.35s var(--ease);
 }
 .check-big {
@@ -1346,7 +1360,7 @@ kbd {
   align-items: center;
   gap: 0.5rem;
   padding: 0 0.9rem;
-  border: 1.5px dashed var(--line-strong);
+  border: 1.5px dashed var(--control);
   border-radius: var(--r);
   color: var(--muted);
   background: transparent;
@@ -1355,6 +1369,7 @@ kbd {
 .inline-add:focus-within {
   border-style: solid;
   border-color: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--accent);
   background: var(--surface);
 }
 .add-row input,
@@ -1468,7 +1483,7 @@ kbd {
 }
 .choice:hover .choice-star,
 .choice-star.is-big {
-  color: var(--warn);
+  color: var(--warn-ink);
 }
 .choice-star.is-big {
   fill: currentColor;
@@ -1610,6 +1625,9 @@ kbd {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r);
+  flex-wrap: wrap;
+}
+.carry .row {
   flex-wrap: wrap;
 }
 .carry-prompt {
@@ -2050,8 +2068,9 @@ kbd {
     box-shadow: 0 0 24px var(--accent);
   }
 }
-.focus-page.running .page-head {
-  opacity: 0.4;
+/* Quiet, not faint: muted still reads at 4.5:1 */
+.focus-page.running .page-head :is(h1, .eyebrow, .icon-btn) {
+  color: var(--muted);
 }
 
 /* ─── projects ─── */
@@ -2303,12 +2322,13 @@ h1 .emoji {
   gap: 0.6rem;
   padding: 0 1rem;
   background: var(--surface);
-  border: 1.5px solid var(--line);
+  border: 1.5px solid var(--control);
   border-radius: 999px;
   color: var(--muted);
 }
 .search:focus-within {
   border-color: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--accent);
 }
 .search input {
   border: 0;
@@ -2497,6 +2517,7 @@ h1 .emoji {
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.5rem;
 }
 .ritual > li {
@@ -2528,7 +2549,7 @@ h1 .emoji {
   padding: 0;
   display: grid;
   gap: 0.2rem;
-  color: var(--success);
+  color: var(--success-ink);
   font-weight: 700;
 }
 .center-page {
@@ -2630,6 +2651,11 @@ h1 .emoji {
   }
 }
 @media (max-width: 780px) {
+  /* Tabbing to something scrolls it clear of the fixed header and tab bar, never under them. */
+  html {
+    scroll-padding-top: calc(4.5rem + env(safe-area-inset-top));
+    scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom));
+  }
   .shell {
     grid-template-columns: 1fr;
   }
@@ -2654,13 +2680,17 @@ h1 .emoji {
     padding: 0;
   }
   .mobile-top .brand-name {
-    font-size: 1.15rem;
+    font-size: 1.2rem;
   }
   .mobile-top .focus-pill {
     padding: 0.35rem 0.6rem;
     font-size: 0.85rem;
   }
   .mobile-top .fp-label {
+    display: none;
+  }
+  /* A running timer needs the wordmark's room; the logo (and the link's name) stay. */
+  .mobile-top:has(.focus-pill) .brand-name {
     display: none;
   }
   .main {
@@ -2983,7 +3013,7 @@ h1 .emoji {
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
-  color: var(--e);
+  color: var(--text-2);
 }
 .tl-time {
   flex-shrink: 0;
@@ -3030,6 +3060,55 @@ h1 .emoji {
 }
 .tl-overflow p {
   margin: 0;
+}
+/* Narrow phones: time above title, so the title and the star both fit instead of being cut off. */
+@media (max-width: 480px) {
+  .timeline-card {
+    padding-inline: 0.75rem;
+  }
+  .tl-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    column-gap: 0.3rem;
+    line-height: 1.25;
+    padding-block: 0;
+  }
+  .tl-task {
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  }
+  .tl-task > .check,
+  .tl-task > .tl-block-btn,
+  .tl-task > .star {
+    grid-row: 1 / 3;
+  }
+  .tl-task > .tl-time {
+    grid-area: 1 / 2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tl-task > .tl-title {
+    grid-area: 2 / 2 / auto / 4;
+  }
+  .tl-task > .tl-energy {
+    grid-area: 1 / 3;
+  }
+  .tl-task > .tl-block-btn {
+    grid-column: 4;
+    min-height: 30px;
+  }
+  .tl-task > .star {
+    grid-column: 5;
+  }
+  .tl-block-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
 }
 
 /* ─── weekly review ─── */
@@ -3087,7 +3166,6 @@ h1 .emoji {
 .welcome-time {
   font-weight: 400;
   font-size: 0.85em;
-  opacity: 0.85;
   margin-left: 0.35rem;
 }
 .tour {

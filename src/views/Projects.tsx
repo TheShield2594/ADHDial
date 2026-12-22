@@ -156,7 +156,7 @@ function NewProject({ onDone }: { onDone: () => void }) {
     >
       <div className="emoji-row">
         {EMOJIS.map((e) => (
-          <button type="button" key={e} className={emoji === e ? 'on' : ''} onClick={() => setEmoji(e)}>
+          <button type="button" key={e} aria-pressed={emoji === e} className={emoji === e ? 'on' : ''} onClick={() => setEmoji(e)}>
             {e}
           </button>
         ))}

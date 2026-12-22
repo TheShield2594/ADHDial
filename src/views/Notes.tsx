@@ -113,7 +113,7 @@ function Editor({ note }: { note: Note }) {
           <p className="eyebrow">Note · edited {new Date(note.updatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</p>
         </div>
         <div className="row gap">
-          <button className={`icon-btn ${note.pinned ? 'starred' : ''}`} onClick={() => updateNote(note.id, { pinned: !note.pinned })} aria-label="Pin" title="Pin">
+          <button className={`icon-btn ${note.pinned ? 'starred' : ''}`} onClick={() => updateNote(note.id, { pinned: !note.pinned })} aria-label="Pin" aria-pressed={note.pinned} title="Pin">
             <Pin size={18} />
           </button>
           <button className="btn btn-sm" onClick={() => setMode(mode === 'edit' ? 'view' : 'edit')}>

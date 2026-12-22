@@ -86,7 +86,7 @@ export function Settings() {
           <span>Brightness</span>
           <div className="seg">
             {(['auto', 'light', 'dark'] as const).map((t) => (
-              <button key={t} className={`seg-btn ${settings.theme === t ? 'on' : ''}`} onClick={() => update({ theme: t })}>
+              <button key={t} aria-pressed={settings.theme === t} className={`seg-btn ${settings.theme === t ? 'on' : ''}`} onClick={() => update({ theme: t })}>
                 {{ auto: 'Match device', light: 'Light', dark: 'Dark (less glare)' }[t]}
               </button>
             ))}
@@ -131,8 +131,9 @@ export function Settings() {
         </label>
 
         <div className="field">
-          <span>Time anchor</span>
+          <label htmlFor="time-anchor">Time anchor</label>
           <select
+            id="time-anchor"
             value={settings.timeAnchor}
             onChange={(e) => update({ timeAnchor: Number(e.target.value) })}
             aria-describedby="anchor-hint"
