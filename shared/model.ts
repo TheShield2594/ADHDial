@@ -224,8 +224,10 @@ export type Trashed<T> = T & { deletedAt: number }
 export interface Trash {
   tasks: Trashed<Task>[]
   notes: Trashed<Note>[]
+  /** A project remembers which tasks were in it, so restoring it links them again. */
+  projects: Trashed<Project & { taskIds: string[] }>[]
 }
-/** How long let-go tasks and notes can still be restored. */
+/** How long let-go tasks, notes and projects can still be restored. */
 export const TRASH_DAYS = 30
 export const TRASH_MS = TRASH_DAYS * 86_400_000
 
@@ -636,7 +638,7 @@ export function emptyData(): Data {
     onboarded: false,
     hiddenExternal: [],
     reviews: {},
-    trash: { tasks: [], notes: [] },
+    trash: { tasks: [], notes: [], projects: [] },
     focus: idleFocus,
   }
 }
@@ -702,7 +704,7 @@ export function carryCount(t: Task, today: string): number {
 /** Carried this many times, it's worth a gentle "break it down, park it, or let it go?" */
 export const CARRY_PROMPT_AT = 3
 
-const trashOf = (d: Data): Trash => d.trash ?? { tasks: [], notes: [] }
+const trashOf = (d: Data): Trash => ({ tasks: d.trash?.tasks ?? [], notes: d.trash?.notes ?? [], projects: d.trash?.projects ?? [] })
 const inTrash = (d: Data, kind: keyof Trash, id: string) => trashOf(d)[kind].some((x) => x.id === id)
 /** The item without its let-go time (anything restored is live again). */
 const strip = <T extends object>(x: T): T => {
@@ -881,7 +883,7 @@ export const ops = {
   },
 
   addProject: (d: Data, a: { id: string; now: number; project: Partial<Project> & { name: string } }): Data =>
-    d.projects.some((p) => p.id === a.id) ? d : {
+    d.projects.some((p) => p.id === a.id) || inTrash(d, 'projects', a.id) ? d : {
     ...d,
     projects: [
       ...d.projects,
@@ -892,20 +894,38 @@ export const ops = {
     ...d,
     projects: d.projects.map((p) => (p.id === a.id ? { ...p, ...a.patch, id: p.id } : p)),
   }),
-  deleteProject: (d: Data, a: { id: string }): Data => ({
-    ...d,
-    projects: d.projects.filter((p) => p.id !== a.id),
-    tasks: d.tasks.map((t) => (t.projectId === a.id ? { ...t, projectId: null } : t)),
-  }),
+  /** Its tasks stay, without a project. Into Recently let go for 30 days (gone at once without `now`). */
+  deleteProject: (d: Data, a: { id: string; now?: number }): Data => {
+    const p = d.projects.find((x) => x.id === a.id)
+    if (!p) return d
+    const taskIds = d.tasks.filter((t) => t.projectId === a.id).map((t) => t.id)
+    const next = {
+      ...d,
+      projects: d.projects.filter((x) => x.id !== a.id),
+      tasks: d.tasks.map((t) => (t.projectId === a.id ? { ...t, projectId: null } : t)),
+    }
+    if (typeof a.now !== 'number') return next
+    const trash = trashOf(d)
+    return { ...next, trash: { ...trash, projects: [{ ...p, taskIds, deletedAt: a.now }, ...trash.projects.filter((x) => x.id !== a.id)] } }
+  },
   /** Undo a project delete: the project comes back and so do its tasks' links to it. */
   restoreProject: (d: Data, a: { project: Project; taskIds: string[] }): Data => {
     if (!a.project || typeof a.project.id !== 'string' || d.projects.some((p) => p.id === a.project.id)) return d
     const ids = new Set(Array.isArray(a.taskIds) ? a.taskIds : [])
+    const trash = trashOf(d)
     return {
       ...d,
       projects: [...d.projects, a.project],
       tasks: d.tasks.map((t) => (ids.has(t.id) && !t.projectId ? { ...t, projectId: a.project.id } : t)),
+      trash: { ...trash, projects: trash.projects.filter((x) => x.id !== a.project.id) },
     }
+  },
+  /** Back from Recently let go. Tasks moved to another project since then stay where they are. */
+  undeleteProject: (d: Data, a: { id: string }): Data => {
+    const p = trashOf(d).projects.find((x) => x.id === a.id)
+    if (!p) return d
+    const { taskIds, ...project } = strip(p)
+    return ops.restoreProject(d, { project, taskIds })
   },
 
   addNote: (d: Data, a: { id: string; now: number; note?: Partial<Note> }): Data =>
@@ -942,7 +962,9 @@ export const ops = {
     const keep = <T extends { id: string; deletedAt: number }>(x: T) => !ids.has(x.id) && !(typeof a.before === 'number' && x.deletedAt < a.before)
     const tasks = trash.tasks.filter(keep)
     const notes = trash.notes.filter(keep)
-    return tasks.length === trash.tasks.length && notes.length === trash.notes.length ? d : { ...d, trash: { tasks, notes } }
+    const projects = trash.projects.filter(keep)
+    const same = tasks.length === trash.tasks.length && notes.length === trash.notes.length && projects.length === trash.projects.length
+    return same ? d : { ...d, trash: { tasks, notes, projects } }
   },
 
   checkIn: (d: Data, a: { day: string; checkIn: CheckIn }): Data => ({ ...d, checkIns: { ...d.checkIns, [a.day]: a.checkIn } }),
@@ -1115,15 +1137,14 @@ export function normalize(input: unknown): Data {
   const now = Date.now()
   // Records missing the fields views rely on are dropped rather than crashing a screen later.
   const tasks = d.tasks.filter((t): t is Task => obj(t) && typeof t.id === 'string' && typeof t.title === 'string').map((t) => normalizeTask(t, now))
-  const projects = d.projects
-    .filter((p): p is Project => obj(p) && typeof p.id === 'string' && typeof p.name === 'string')
-    .map((p) => ({ id: p.id, name: p.name, emoji: str(p.emoji, '✨'), color: str(p.color, PALETTE[0]), why: str(p.why), archived: !!p.archived, createdAt: num(p.createdAt, now) }))
+  const cleanProject = (p: Project): Project => ({ id: p.id, name: p.name, emoji: str(p.emoji, '✨'), color: str(p.color, PALETTE[0]), why: str(p.why), archived: !!p.archived, createdAt: num(p.createdAt, now) })
+  const projects = d.projects.filter((p): p is Project => obj(p) && typeof p.id === 'string' && typeof p.name === 'string').map(cleanProject)
   const cleanNote = (n: Note): Note => ({ id: n.id, title: str(n.title), body: str(n.body), pinned: !!n.pinned, createdAt: num(n.createdAt, now), updatedAt: num(n.updatedAt, now) })
   const notes = d.notes.filter((n): n is Note => obj(n) && typeof n.id === 'string').map(cleanNote)
   // Recently let go: anything without a let-go time (or that's also live) is left out.
   const tr = obj(d.trash) ? (d.trash as Partial<Trash>) : {}
   const when = (x: { deletedAt?: unknown }) => num(x.deletedAt, -1)
-  const live = new Set([...tasks.map((t) => t.id), ...notes.map((n) => n.id)])
+  const live = new Set([...tasks.map((t) => t.id), ...notes.map((n) => n.id), ...projects.map((p) => p.id)])
   const trash: Trash = {
     tasks: (Array.isArray(tr.tasks) ? tr.tasks : [])
       .filter((t): t is Trashed<Task> => obj(t) && typeof t.id === 'string' && typeof t.title === 'string' && when(t) >= 0 && !live.has(t.id))
@@ -1131,6 +1152,9 @@ export function normalize(input: unknown): Data {
     notes: (Array.isArray(tr.notes) ? tr.notes : [])
       .filter((n): n is Trashed<Note> => obj(n) && typeof n.id === 'string' && when(n) >= 0 && !live.has(n.id))
       .map((n) => ({ ...cleanNote(n), deletedAt: when(n) })),
+    projects: (Array.isArray(tr.projects) ? tr.projects : [])
+      .filter((p): p is Trash['projects'][number] => obj(p) && typeof p.id === 'string' && typeof p.name === 'string' && when(p) >= 0 && !live.has(p.id))
+      .map((p) => ({ ...cleanProject(p), taskIds: (Array.isArray(p.taskIds) ? p.taskIds : []).filter((x) => typeof x === 'string'), deletedAt: when(p) })),
   }
   const settings = cleanSettings({ ...defaultSettings, ...(obj(d.settings) ? d.settings : {}) })
   return {

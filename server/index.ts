@@ -296,7 +296,7 @@ app.post('/api/ops', auth, (req, res) => {
     // The 30-day window is the server's promise, so its clock decides it, never a device's.
     const now = Date.now()
     for (const o of clean) {
-      if ((o.type === 'deleteTask' || o.type === 'deleteNote') && typeof o.args.now === 'number') o.args = { ...o.args, now }
+      if ((o.type === 'deleteTask' || o.type === 'deleteNote' || o.type === 'deleteProject') && typeof o.args.now === 'number') o.args = { ...o.args, now }
       if (o.type === 'purgeTrash' && typeof o.args.before === 'number') o.args = { ...o.args, before: Math.min(o.args.before, now - TRASH_MS) }
     }
     res.json(db.apply(req.user!.id, clean))

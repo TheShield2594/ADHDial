@@ -79,7 +79,7 @@ export function ReorderList({ tasks, label, children }: { tasks: Task[]; label: 
 
   const dragging = drag?.active ? drag : null
   return (
-    <div className="list reorder-list" ref={listRef} aria-label={label}>
+    <div className="list reorder-list" ref={listRef} role="group" aria-label={label}>
       {tasks.map((t, i) => (
         <div
           key={t.id}

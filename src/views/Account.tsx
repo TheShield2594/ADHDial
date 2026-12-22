@@ -76,8 +76,14 @@ export function AccountSection() {
       >
         <span>Change password</span>
         <div className="grid2">
-          <input type="password" placeholder="Current password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} autoComplete="current-password" />
-          <input type="password" placeholder="New password (8+ characters)" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} autoComplete="new-password" minLength={8} />
+          <label className="field">
+            <span>Current password</span>
+            <input type="password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} autoComplete="current-password" />
+          </label>
+          <label className="field">
+            <span>New password (8+ characters)</span>
+            <input type="password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} autoComplete="new-password" minLength={8} />
+          </label>
         </div>
         <div className="row gap">
           <button className="btn" disabled={!pw.current || pw.next.length < 8}>

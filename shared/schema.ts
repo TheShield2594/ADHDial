@@ -127,7 +127,8 @@ export const opArgs: { [K in OpType]: z.ZodType } = {
 
   addProject: z.object({ id, now: time, project: z.object(projectFields).partial().extend({ name: projectFields.name }) }),
   updateProject: z.object({ id, patch: z.object(projectFields).partial() }),
-  deleteProject: z.object({ id }),
+  deleteProject: z.object({ id, now: time.optional() }),
+  undeleteProject: z.object({ id }),
   restoreProject: z.object({ project, taskIds: z.array(id).max(100_000) }),
 
   addNote: z.object({ id, now: time, note: z.object(noteFields).partial().optional() }),

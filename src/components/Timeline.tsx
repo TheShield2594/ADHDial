@@ -143,7 +143,7 @@ export function Timeline({ tasks, events, now }: { tasks: Task[]; events: CalEve
             </div>
           )
         })}
-        <div className="tl-now" style={{ top: y(now) }} aria-label={`Now, ${hm(now)}`}>
+        <div className="tl-now" style={{ top: y(now) }} role="img" aria-label={`Now, ${hm(now)}`}>
           <span>Now</span>
         </div>
       </div>

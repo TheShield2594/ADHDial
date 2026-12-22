@@ -154,15 +154,21 @@ function NewProject({ onDone }: { onDone: () => void }) {
         go('projects', id)
       }}
     >
-      <div className="emoji-row">
+      <div className="emoji-row" role="group" aria-label="Emoji">
         {EMOJIS.map((e) => (
           <button type="button" key={e} aria-pressed={emoji === e} className={emoji === e ? 'on' : ''} onClick={() => setEmoji(e)}>
             {e}
           </button>
         ))}
       </div>
-      <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Project name" />
-      <input value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Why does this matter to you? (helps on low-motivation days)" />
+      <label className="field">
+        <span>Project name</span>
+        <input autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <label className="field">
+        <span>Why does this matter to you? (optional)</span>
+        <input value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Helps on low-motivation days" />
+      </label>
       <div className="row gap">
         <button className="btn btn-primary" type="submit">
           Create
@@ -370,7 +376,7 @@ function Board({ project }: { project: Project }) {
                     }}
                   >
                     <Plus size={16} />
-                    <input autoFocus value={title} onBlur={() => !title && setAdding(null)} onChange={(e) => setTitle(e.target.value)} placeholder="New card…" />
+                    <input autoFocus value={title} onBlur={() => !title && setAdding(null)} onChange={(e) => setTitle(e.target.value)} placeholder="New card…" aria-label={`New card in ${c.label}`} />
                   </form>
                 ) : (
                   <button className="add-card" onClick={() => setAdding(c.status)}>

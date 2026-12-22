@@ -365,6 +365,21 @@ test('let go: kept in the database for 30 days and restorable after a reload', a
   await ops({ type: 'undeleteTask', args: { id: 'trash1' } })
   const s2 = (await a('/api/state')).body.data
   assert.ok(s2.tasks.some((t) => t.id === 'trash1'), 'restored')
+  // A project comes back too, with its tasks linked again.
+  await ops(
+    { type: 'addProject', args: { id: 'trashp', now: 30, project: { name: 'Old project' } } },
+    { type: 'updateTask', args: { id: 'trash1', patch: { projectId: 'trashp' } } },
+    { type: 'deleteProject', args: { id: 'trashp', now: 5 } },
+  )
+  const pdb = new DatabaseSync(path.join(dir, 'adhdial.db'))
+  const row = pdb.prepare("SELECT deleted_at, task_ids FROM projects WHERE id = 'trashp'").get()
+  pdb.close()
+  assert.ok(row.deleted_at > 5, 'kept, stamped with the server’s time')
+  assert.deepEqual(JSON.parse(row.task_ids), ['trash1'])
+  await ops({ type: 'undeleteProject', args: { id: 'trashp' } })
+  const s3 = (await a('/api/state')).body.data
+  assert.ok(s3.projects.some((p) => p.id === 'trashp'))
+  assert.equal(s3.tasks.find((t) => t.id === 'trash1').projectId, 'trashp')
   // "Clear away now" removes it for good.
   await ops({ type: 'purgeTrash', args: { ids: ['trashn'] } })
   const db2 = new DatabaseSync(path.join(dir, 'adhdial.db'))

@@ -139,11 +139,12 @@ function Editor({ note }: { note: Note }) {
           </button>
         </div>
       </header>
-      <input className="note-title" value={note.title} placeholder="Untitled" onChange={(e) => updateNote(note.id, { title: e.target.value })} />
+      <input className="note-title" aria-label="Note title" value={note.title} placeholder="Untitled" onChange={(e) => updateNote(note.id, { title: e.target.value })} />
       {mode === 'edit' ? (
         <>
           <textarea
             className="note-body"
+            aria-label="Note"
             autoFocus={!!note.title}
             value={note.body}
             onChange={(e) => updateNote(note.id, { body: e.target.value })}
@@ -220,8 +221,8 @@ export function Notes({ id }: { id?: string }) {
         </button>
       </header>
       <div className="search">
-        <Search size={17} />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search everything you’ve written…" />
+        <Search size={17} aria-hidden="true" />
+        <input aria-label="Search notes" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search everything you’ve written…" />
       </div>
       {allTags.length > 0 && (
         <div className="row gap wrap tags-row">

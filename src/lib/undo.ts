@@ -68,7 +68,7 @@ export function deleteProject(id: string) {
   if (!project) return
   const taskIds = s().tasks.filter((t) => t.projectId === id).map((t) => t.id)
   s().deleteProject(id)
-  toast(`Deleted “${short(project.name)}”. Its tasks stay.`, () => s().restoreProject(project, taskIds))
+  toast(`Let go of “${short(project.name)}”. Its tasks stay.`, () => s().restoreProject(project, taskIds))
 }
 
 /** Brain-dump item → note. Undo turns it back into the task it was. */

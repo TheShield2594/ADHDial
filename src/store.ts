@@ -73,6 +73,7 @@ interface Actions {
   addProject: (p: Partial<Project> & { name: string }) => string
   updateProject: (id: string, patch: Partial<Project>) => void
   deleteProject: (id: string) => void
+  undeleteProject: (id: string) => void
 
   addNote: (n?: Partial<Note>) => string
   updateNote: (id: string, patch: Partial<Note>) => void
@@ -158,7 +159,7 @@ export const useStore = create<State>()(
         purgeTrash: (ids) => {
           const before = now() - TRASH_MS
           const t = get().trash
-          const due = ids ? ids.length > 0 : [...t.tasks, ...t.notes].some((x) => x.deletedAt < before)
+          const due = ids ? ids.length > 0 : [...t.tasks, ...t.notes, ...t.projects].some((x) => x.deletedAt < before)
           if (due) dispatch({ type: 'purgeTrash', args: ids ? { ids } : { before } })
         },
         restoreTask: (task) => dispatch({ type: 'restoreTask', args: { task } }),
@@ -193,7 +194,8 @@ export const useStore = create<State>()(
           return id
         },
         updateProject: (id, patch) => dispatch({ type: 'updateProject', args: { id, patch } }),
-        deleteProject: (id) => dispatch({ type: 'deleteProject', args: { id } }),
+        deleteProject: (id) => dispatch({ type: 'deleteProject', args: { id, now: now() } }),
+        undeleteProject: (id) => dispatch({ type: 'undeleteProject', args: { id } }),
 
         addNote: (note = {}) => {
           const id = uid()
@@ -222,10 +224,10 @@ export const useStore = create<State>()(
     },
     {
       name: 'adhdial-v1',
-      version: 8,
+      version: 9,
       partialize: (s) => ({ ...pickData(s), pending: s.pending, version: s.version, account: s.account }),
       migrate: (persisted) => {
-        // v1 had no timezone / pending / version, v4 no day-start hour, v5 no task order or waiting, v6 no trash, v7 no shared focus timer — normalize fills the gaps
+        // v1 had no timezone / pending / version, v4 no day-start hour, v5 no task order or waiting, v6 no trash, v7 no shared focus timer, v8 no projects in the trash — normalize fills the gaps
         const p = persisted as Partial<State>
         try {
           return { ...normalize(p), pending: p.pending ?? [], version: p.version ?? 0, account: p.account ?? null } as unknown as State

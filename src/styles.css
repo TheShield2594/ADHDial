@@ -870,6 +870,10 @@ kbd {
   padding: 0;
   display: grid;
   gap: 0.5rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+.people li > * {
+  max-width: 100%;
 }
 .people li {
   display: flex;

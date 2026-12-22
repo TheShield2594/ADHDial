@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ListTodo, NotebookPen, Settings as Cog, Sparkles, Sunset } from 'lucide-react'
 import { useStore } from './store'
-import { go, useRoute, useUI } from './lib/nav'
+import { go, useRoute, useUI, type Route, type View } from './lib/nav'
 import { takeLaunch, takeShared } from './lib/capture'
 import { useSyncReady } from './lib/sync'
 import { toast } from './lib/toast'
@@ -27,6 +27,7 @@ import { startTour } from './lib/tour'
 import { ToastHost } from './components/Toast'
 import { PickerHost } from './components/Picker'
 import { useChimes } from './lib/chimes'
+import { useKeepFocus } from './lib/keepFocus'
 
 function Welcome() {
   const syncStatus = useStore((s) => s.syncStatus)
@@ -125,6 +126,30 @@ function useOutsideCapture(ready: boolean, signedIn: boolean) {
   }, [ready])
 }
 
+const TITLES: Record<View, string> = {
+  today: 'Today',
+  inbox: 'Brain Dump',
+  focus: 'Focus',
+  tasks: 'All tasks',
+  projects: 'Projects',
+  notes: 'Notes',
+  wins: 'Wins',
+  winddown: 'Wind Down',
+  review: 'Weekly review',
+  settings: 'Settings',
+}
+
+/** The tab says where you are: "Groceries · Notes · ADHDial". */
+function usePageTitle(route: Route, override: string | null) {
+  const item = useStore((s) =>
+    route.view === 'projects' ? s.projects.find((p) => p.id === route.id)?.name : route.view === 'notes' ? s.notes.find((n) => n.id === route.id)?.title : undefined,
+  )
+  const title = [...(override ? [override] : [item, TITLES[route.view]]), 'ADHDial'].filter(Boolean).join(' · ')
+  useEffect(() => {
+    document.title = title
+  }, [title])
+}
+
 export default function App() {
   const route = useRoute()
   const onboarded = useStore((s) => s.onboarded)
@@ -133,8 +158,11 @@ export default function App() {
   useTheme()
   useFocusEngine()
   useChimes()
+  useKeepFocus()
   const syncReady = useSyncReady((s) => s.ready)
   useOutsideCapture(syncReady && onboarded && syncStatus !== 'signedout' && syncStatus !== 'connecting', syncStatus === 'synced' || syncStatus === 'saving' || syncStatus === 'local')
+
+  usePageTitle(route, syncStatus === 'signedout' ? 'Sign in' : syncStatus !== 'connecting' && !onboarded ? 'Welcome' : null)
 
   useEffect(() => {
     window.scrollTo(0, 0)
